@@ -1,3 +1,5 @@
+use tokio_postgres::GenericClient;
+
 use crate::{
     database::{
         db_client,
@@ -20,15 +22,6 @@ pub(crate) async fn unlinked_interest_total(user_id: &crate::database::models::a
         &[&user_id.as_str(), &as_of],
     ).await?;
     Ok(row.get(0))
-}
-
-/// Check if an interest payment with the given hash already exists
-pub async fn interest_exists_by_hash(user_id: &crate::database::models::auth::UserId, hash: &str) -> anyhow::Result<bool> {
-    let client = db_client().await?;
-    let row = client
-        .query_opt("SELECT 1 FROM interest WHERE user_id = $1 AND id = $2", &[&user_id.as_str(), &hash])
-        .await?;
-    Ok(row.is_some())
 }
 
 /// Add interest payment to database, returns true if inserted, false if duplicate
@@ -64,29 +57,36 @@ pub async fn add_interest_to_db(user_id: &crate::database::models::auth::UserId,
         )
     };
 
-    // Check if already exists
-    if interest_exists_by_hash(user_id, &hash).await? {
-        return Ok(false);
-    }
-
-    let result = client.execute(
-            "INSERT INTO interest (user_id, id, date, amount, broker, principal, currency, amount_eur, withholding_tax, withholding_tax_currency) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT(user_id,id) DO NOTHING",
-            &[&user_id.as_str(), &hash, &interest_payment.date, &interest_payment.amount, &interest_payment.broker, &interest_payment.principal, &interest_payment.currency, &interest_payment.amount_eur, &interest_payment.withholding_tax, &interest_payment.withholding_tax_currency],
-        )
-    .await?;
-
-    // Return true if a row was actually inserted
-    Ok(result == 1)
+    insert_with_id(user_id, &client, &hash, &interest_payment).await
 }
+
+pub async fn insert_with_id(
+    user_id: &crate::database::models::auth::UserId,
+    db: &(impl GenericClient + Sync),
+    id: &str,
+    interest_payment: &InterestPayment,
+) -> anyhow::Result<bool> {
+    let inserted = db.execute(
+        "INSERT INTO interest (user_id, id, date, amount, broker, principal, currency, amount_eur, withholding_tax, withholding_tax_currency) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT(user_id,id) DO NOTHING",
+        &[&user_id.as_str(), &id, &interest_payment.date, &interest_payment.amount, &interest_payment.broker, &interest_payment.principal, &interest_payment.currency, &interest_payment.amount_eur, &interest_payment.withholding_tax, &interest_payment.withholding_tax_currency],
+    ).await?;
+    Ok(inserted == 1)
+}
+
+/// Shared by the income list and asset detail: a missing broker value has no currency
+/// or amount. Rows without Trading 212 provenance retain their stored values.
+pub(super) const SELECT_INTEREST: &str =
+    "SELECT i.id, i.asset_id, i.date, i.amount, i.broker, i.principal, i.currency, i.amount_eur, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN i.withholding_tax END AS withholding_tax, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN i.withholding_tax_currency END AS withholding_tax_currency, \
+     i.tax_treatment, i.origin FROM interest i LEFT JOIN t212_activity_event provenance \
+       ON provenance.user_id = i.user_id AND provenance.interest_id = i.id \
+     WHERE i.user_id = $1";
 
 pub async fn get_interest(user_id: &crate::database::models::auth::UserId, filter: QueryFilter) -> anyhow::Result<Vec<InterestRecord>> {
     let client = db_client().await?;
 
-    let mut statement = String::from(
-        "SELECT id, asset_id, date, amount, broker, principal, currency, amount_eur, \
-         withholding_tax, withholding_tax_currency, tax_treatment, origin \
-         FROM interest WHERE user_id = $1",
-    );
+    let mut statement = String::from(SELECT_INTEREST);
     let owner = user_id.as_str();
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&owner];
     super::append_common_filters(&mut statement, &mut params, &filter);

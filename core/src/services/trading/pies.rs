@@ -269,32 +269,26 @@ pub struct PieApprovalInput {
     pub confirm_empty_pie: bool,
 }
 
-#[derive(Debug)]
-pub struct PieRateLimited {
-    pub retry_after_seconds: u64,
-}
-impl std::fmt::Display for PieRateLimited {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Trading Pie request rate limited; retry after {} seconds.",
-            self.retry_after_seconds
-        )
-    }
-}
-impl std::error::Error for PieRateLimited {}
-
 #[derive(Clone, Copy)]
 pub enum PieAccess<'a> {
     Browser,
     Agent(&'a str),
 }
 
+impl PieAccess<'_> {
+    pub(super) fn broker_access(self, user_id: &UserId, generation: &str) -> BrokerAccess {
+        match self {
+            Self::Browser => BrokerAccess::Owner { user_id: user_id.clone(), generation: generation.to_owned() },
+            Self::Agent(hash) => BrokerAccess::Agent { user_id: user_id.clone(), generation: generation.to_owned(), token_hash: hash.to_owned() },
+        }
+    }
+}
+
 pub(super) mod domain;
 
 use super::{
     provider::{self, pies::PieBrokerError, BrokerClient, Instrument},
-    store::{self, PieBucket},
+    rate_limits::{AdmissionMode, BrokerAccess, BrokerRateLimited}, store,
     Proposal, ProposalContent, SubmitOutcome,
 };
 use crate::{
@@ -308,6 +302,7 @@ struct Connection {
     generation: String,
     environment: String,
     encrypted: String,
+    account: Option<serde_json::Value>,
 }
 
 async fn connection_on(
@@ -326,160 +321,64 @@ fn snapshot(row: &Row) -> Connection {
         generation: row.get("generation"),
         environment: row.get("environment"),
         encrypted: row.get("credentials"),
+        account: row.get("account"),
     }
-}
-
-async fn authorize(
-    user_id: &UserId,
-    client: &mut Client,
-    access: PieAccess<'_>,
-    generation: &str,
-) -> anyhow::Result<()> {
-    let tx = client.transaction().await?;
-    let row = connection_on(user_id, &tx, access).await?;
-    ensure!(
-        row.get::<_, &str>("generation") == generation,
-        "Trading connection changed. Refresh before continuing."
-    );
-    tx.commit().await?;
-    Ok(())
 }
 
 async fn connection(
     user_id: &UserId,
     client: &mut Client,
     access: PieAccess<'_>,
-    generation: Option<&str>,
 ) -> anyhow::Result<Connection> {
     let tx = client.transaction().await?;
     let row = connection_on(user_id, &tx, access).await?;
-    if let Some(generation) = generation {
-        ensure!(
-            row.get::<_, &str>("generation") == generation,
-            "Trading connection changed. Refresh before continuing."
-        );
-    }
     let current = snapshot(&row);
     tx.commit().await?;
     Ok(current)
 }
 
-async fn gate(
-    user_id: &UserId,
-    client: &mut Client,
-    access: PieAccess<'_>,
-    generation: &str,
-    bucket: PieBucket,
-    wait: bool,
-) -> anyhow::Result<()> {
-    loop {
-        authorize(user_id, client, access, generation).await?;
-        match store::claim_pie_request(user_id, client, generation, bucket).await {
-            Ok(()) => {
-                authorize(user_id, client, access, generation).await?;
-                return Ok(());
-            }
-            Err(error) => {
-                if wait {
-                    if let Some(rate) = error.downcast_ref::<PieRateLimited>() {
-                        tokio::time::sleep(std::time::Duration::from_secs(
-                            rate.retry_after_seconds,
-                        ))
-                        .await;
-                        continue;
-                    }
-                }
-                return Err(error);
-            }
-        }
+impl Connection {
+    async fn broker(&self, user_id: &UserId, access: PieAccess<'_>) -> anyhow::Result<BrokerClient> {
+        super::broker_client(&self.environment, provider::decrypt_credentials(&self.encrypted)?, self.account.as_ref().context("Saved broker account is missing; reconnect Trading 212.")?, AdmissionMode::Try, access.broker_access(user_id, &self.generation)).await
     }
 }
 
-async fn read_error(
-    user_id: &UserId,
-    client: &Client,
-    generation: &str,
-    bucket: PieBucket,
-    error: PieBrokerError,
-) -> anyhow::Error {
-    if let PieBrokerError::RateLimited {
-        retry_after_seconds,
-        ..
-    } = error
-    {
-        if let Err(error) =
-            store::extend_pie_rate_limit(user_id, client, generation, bucket, retry_after_seconds)
-                .await
-        {
-            return error;
-        }
-        return PieRateLimited {
-            retry_after_seconds,
-        }
-        .into();
+fn read_error(error: PieBrokerError) -> anyhow::Error {
+    match error {
+        PieBrokerError::RateLimited { retry_after_seconds, .. } => BrokerRateLimited { retry_after_seconds }.into(),
+        PieBrokerError::NotSent(error) => error,
+        error => error.into(),
     }
-    error.into()
 }
 
 async fn read_detail(
-    user_id: &UserId,
-    client: &mut Client,
-    access: PieAccess<'_>,
-    generation: &str,
     broker: &BrokerClient,
     id: &str,
-    wait: bool,
 ) -> anyhow::Result<Option<PieDetail>> {
-    gate(
-        user_id,
-        client,
-        access,
-        generation,
-        PieBucket::Request,
-        wait,
-    )
-    .await?;
-    let outcome = broker.pie(id).await;
-    authorize(user_id, client, access, generation).await?;
-    match outcome {
+    match broker.pie(id).await {
         Ok(Some(mut detail)) => {
             let _ = domain::fill_missing_targets(&mut detail);
             Ok(Some(detail))
         }
         Ok(None) => Ok(None),
-        Err(error) => Err(read_error(user_id, client, generation, PieBucket::Request, error).await),
+        Err(error) => {
+            broker.authorize(true).await?;
+            Err(read_error(error))
+        }
     }
 }
 
 pub async fn list(user_id: &UserId, access: PieAccess<'_>) -> anyhow::Result<PieList> {
     super::check_setup()?;
     let mut client = db_client().await?;
-    let current = connection(user_id, &mut client, access, None).await?;
-    let broker = BrokerClient::new(
-        &current.environment,
-        provider::decrypt_credentials(&current.encrypted)?,
-    )?;
-    gate(
-        user_id,
-        &mut client,
-        access,
-        &current.generation,
-        PieBucket::List,
-        false,
-    )
-    .await?;
-    let outcome = broker.pies().await;
-    connection(user_id, &mut client, access, Some(&current.generation)).await?;
-    match outcome {
+    let current = connection(user_id, &mut client, access).await?;
+    let broker = current.broker(user_id, access).await?;
+    match broker.pies().await {
         Ok(list) => Ok(list),
-        Err(error) => Err(read_error(
-            user_id,
-            &client,
-            &current.generation,
-            PieBucket::List,
-            error,
-        )
-        .await),
+        Err(error) => {
+            broker.authorize(true).await?;
+            Err(read_error(error))
+        }
     }
 }
 
@@ -491,21 +390,9 @@ pub async fn detail(
     super::check_setup()?;
     domain::validate_id(pie_id)?;
     let mut client = db_client().await?;
-    let current = connection(user_id, &mut client, access, None).await?;
-    let broker = BrokerClient::new(
-        &current.environment,
-        provider::decrypt_credentials(&current.encrypted)?,
-    )?;
-    read_detail(
-        user_id,
-        &mut client,
-        access,
-        &current.generation,
-        &broker,
-        pie_id,
-        false,
-    )
-    .await?
+    let current = connection(user_id, &mut client, access).await?;
+    let broker = current.broker(user_id, access).await?;
+    read_detail(&broker, pie_id).await?
     .ok_or_else(|| AuthError::NotFound.into())
 }
 
@@ -540,16 +427,13 @@ pub async fn submit(
         .context("Saved instrument catalog is incomplete; reconnect Trading 212.")?;
     tx.commit().await?;
     domain::validate_operation(&input.operation, &instruments)?;
-    let broker = BrokerClient::new(
-        &current.environment,
-        provider::decrypt_credentials(&current.encrypted)?,
-    )?;
+    let broker = current.broker(user_id, access).await?;
     let source = match &input.operation {
         PieOperationInput::Create { .. } => None,
         PieOperationInput::Update { pie_id, .. }
         | PieOperationInput::Duplicate { pie_id, .. }
         | PieOperationInput::Delete { pie_id } => {
-            let mut source = read_detail(user_id, &mut client, access, &current.generation, &broker, pie_id, false).await?.context("Source Pie no longer exists.")?;
+            let mut source = read_detail(&broker, pie_id).await?.context("Source Pie no longer exists.")?;
             domain::fill_missing_targets(&mut source)?;
             Some(source)
         }
@@ -601,58 +485,30 @@ fn known_target(pie: &PieResult) -> Option<&str> {
 }
 
 async fn observe(
-    user_id: &UserId,
-    client: &mut Client,
     broker: &BrokerClient,
-    generation: &str,
     pie: &mut PieResult,
 ) -> anyhow::Result<()> {
-    let Some(id) = known_target(pie).map(str::to_owned) else {
-        pie.error = Some("No broker Pie ID was returned. Check Trading 212 manually; this request will not be resent and copies will not be identified by name.".into());
-        return Ok(());
+    let Some(id) = known_target(pie) else {
+        anyhow::bail!("No broker Pie ID was returned. Check Trading 212 manually; this request will not be resent and copies will not be identified by name.");
     };
-    match read_detail(
-        user_id,
-        client,
-        PieAccess::Browser,
-        generation,
-        broker,
-        &id,
-        true,
-    )
-    .await
-    {
-        Ok(actual) => {
-            let matches = match &actual {
-                Some(actual) => {
-                    !matches!(pie.mutation, PreparedPieMutation::Delete { .. })
-                        && domain::result_matches(pie, actual)
-                }
-                None => matches!(pie.mutation, PreparedPieMutation::Delete { .. }),
-            };
-            pie.observation = Some(PieObservation {
-                observed_at: Utc::now(),
-                state: if actual.is_some() {
-                    PieObservationState::Present
-                } else {
-                    PieObservationState::Absent
-                },
-                pie: actual,
-            });
-            if matches!(pie.status, PieStatus::Submitted | PieStatus::Confirmed) && matches {
-                pie.status = PieStatus::Confirmed;
-                pie.error = None;
-            } else if pie.status == PieStatus::Unknown {
-                pie.error = Some("Broker state observed, but dispatch attribution remains unknown. Matching settings or absence do not prove this request executed. Check Trading 212 before proposing another mutation.".into());
-            } else {
-                pie.error = Some("The acknowledged request is not yet verified: observed broker configuration does not match the approved result. No request was resent.".into());
-            }
-        }
-        Err(error) => {
-            pie.error = Some(format!(
-                "Broker verification unavailable: {error}. No mutation was retried."
-            ));
-        }
+    let actual = read_detail(broker, id).await?;
+    let matches = match &actual {
+        Some(actual) => !matches!(pie.mutation, PreparedPieMutation::Delete { .. })
+            && domain::result_matches(pie, actual),
+        None => matches!(pie.mutation, PreparedPieMutation::Delete { .. }),
+    };
+    pie.observation = Some(PieObservation {
+        observed_at: Utc::now(),
+        state: if actual.is_some() { PieObservationState::Present } else { PieObservationState::Absent },
+        pie: actual,
+    });
+    if matches!(pie.status, PieStatus::Submitted | PieStatus::Confirmed) && matches {
+        pie.status = PieStatus::Confirmed;
+        pie.error = None;
+    } else if pie.status == PieStatus::Unknown {
+        pie.error = Some("Broker state observed, but dispatch attribution remains unknown. Matching settings or absence do not prove this request executed. Check Trading 212 before proposing another mutation.".into());
+    } else {
+        pie.error = Some("The acknowledged request is not yet verified: observed broker configuration does not match the approved result. No request was resent.".into());
     }
     Ok(())
 }
@@ -661,22 +517,11 @@ pub(super) async fn execute(
     user_id: &UserId,
     client: &mut Client,
     broker: &BrokerClient,
-    generation: &str,
     id: &str,
     pie: &mut PieResult,
 ) -> anyhow::Result<()> {
-    if let Some(source_id) = source_id(&pie.mutation).map(str::to_owned) {
-        match read_detail(
-            user_id,
-            client,
-            PieAccess::Browser,
-            generation,
-            broker,
-            &source_id,
-            true,
-        )
-        .await
-        {
+    if let Some(source_id) = source_id(&pie.mutation) {
+        match read_detail(broker, source_id).await {
             Ok(Some(mut actual)) => {
                 let _ = domain::fill_missing_targets(&mut actual);
                 let configuration_ok = pie.before.as_ref().is_some_and(|before| domain::configuration_matches(before, &actual));
@@ -721,17 +566,6 @@ pub(super) async fn execute(
             return Ok(());
         }
     }
-    gate(
-        user_id,
-        client,
-        PieAccess::Browser,
-        generation,
-        PieBucket::Request,
-        true,
-    )
-    .await?;
-    pie.status = PieStatus::Submitting;
-    store::save_pie(user_id, client, id, pie).await?;
     // One dispatch only. A remote application can still race after preflight.
     let outcome = match &pie.mutation {
         PreparedPieMutation::Create { settings } => {
@@ -763,26 +597,13 @@ pub(super) async fn execute(
                 _ => PieStatus::Failed,
             };
             pie.error = Some(error.to_string());
-            if let PieBrokerError::RateLimited {
-                retry_after_seconds,
-                ..
-            } = error
-            {
-                // Never resend a mutation, including a definite HTTP 429 rejection.
-                store::extend_pie_rate_limit(
-                    user_id,
-                    client,
-                    generation,
-                    PieBucket::Request,
-                    retry_after_seconds,
-                )
-                .await?;
-            }
         }
     }
     store::save_pie(user_id, client, id, pie).await?;
     if pie.status == PieStatus::Submitted {
-        observe(user_id, client, broker, generation, pie).await?;
+        if let Err(error) = observe(broker, pie).await {
+            pie.error = Some(format!("Broker verification unavailable: {error}. No mutation was retried."));
+        }
         store::save_pie(user_id, client, id, pie).await?;
     } else if pie.status == PieStatus::Unknown && known_target(pie).is_none() {
         pie.error = Some(format!("{} Check Trading 212 manually; no broker ID was returned. Do not retry blindly. This request will not be resent.", pie.error.as_deref().unwrap_or("Outcome unknown.")));
@@ -800,7 +621,7 @@ pub async fn reconcile(user_id: &UserId, proposal_id: &str) -> anyhow::Result<Pr
             "Another proposal is executing. Wait for it to finish."
         );
         store::recover_on(user_id, &client).await?;
-        let current = connection(user_id, &mut client, PieAccess::Browser, None).await?;
+        let current = connection(user_id, &mut client, PieAccess::Browser).await?;
         let row = client
             .query_opt(
                 "SELECT * FROM trading_proposals WHERE user_id=$1 AND id=$2 AND generation=$3",
@@ -820,11 +641,8 @@ pub async fn reconcile(user_id: &UserId, proposal_id: &str) -> anyhow::Result<Pr
                 ),
             "This Pie request has no dispatched outcome to check."
         );
-        let broker = BrokerClient::new(
-            &current.environment,
-            provider::decrypt_credentials(&current.encrypted)?,
-        )?;
-        observe(user_id, &mut client, &broker, &current.generation, pie).await?;
+        let broker = current.broker(user_id, PieAccess::Browser).await?;
+        observe(&broker, pie).await?;
         store::save_pie(user_id, &client, proposal_id, pie).await?;
         Ok(proposal)
     };

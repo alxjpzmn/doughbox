@@ -1,18 +1,13 @@
+use tokio_postgres::GenericClient;
+
 use crate::{
     database::{
         db_client,
-        models::dividend::Dividend,
+        models::dividend::{Dividend, DividendRecord},
         queries::{listing_change::get_listing_changes, QueryFilter},
     },
     services::{instruments::identifiers::get_changed_identifier, shared::util::hash_string},
 };
-
-/// Check if a dividend with the given hash already exists in the database
-pub async fn dividend_exists_by_hash(user_id: &crate::database::models::auth::UserId, hash: &str) -> anyhow::Result<bool> { let client = db_client().await?;
-let row = client
-    .query_opt("SELECT 1 FROM dividend WHERE user_id = $1 AND id = $2", &[&user_id.as_str(), &hash])
-    .await?;
-Ok(row.is_some()) }
 
 /// Add dividend to database, returns true if inserted, false if duplicate
 pub async fn add_dividend_to_db(user_id: &crate::database::models::auth::UserId, dividend: Dividend,
@@ -37,26 +32,31 @@ let hash = if let Some(tx_id) = transaction_id {
     )
 };
 
-// Check if already exists
-if dividend_exists_by_hash(user_id, &hash).await? {
-    return Ok(false);
+insert_with_id(user_id, &client, &hash, &dividend).await }
+
+pub async fn insert_with_id(
+    user_id: &crate::database::models::auth::UserId,
+    db: &(impl GenericClient + Sync),
+    id: &str,
+    dividend: &Dividend,
+) -> anyhow::Result<bool> {
+    let inserted = db.execute(
+        "INSERT INTO dividend (user_id, id, isin, date, amount, broker, currency, amount_eur, withholding_tax, withholding_tax_currency) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT(user_id,id) DO NOTHING",
+        &[&user_id.as_str(), &id, &dividend.isin, &dividend.date, &dividend.amount, &dividend.broker, &dividend.currency, &dividend.amount_eur, &dividend.withholding_tax, &dividend.withholding_tax_currency],
+    ).await?;
+    Ok(inserted == 1)
 }
 
-let result = client.execute(
-        "INSERT INTO dividend (user_id, id, isin, date, amount, broker, currency, amount_eur, withholding_tax, withholding_tax_currency) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT(user_id,id) DO NOTHING",
-        &[&user_id.as_str(), &hash, &dividend.isin, &dividend.date, &dividend.amount, &dividend.broker, &dividend.currency, &dividend.amount_eur, &dividend.withholding_tax, &dividend.withholding_tax_currency],
-    )
-.await?;
-
-// Return true if a row was actually inserted
-Ok(result == 1) }
-
-pub async fn get_dividends(user_id: &crate::database::models::auth::UserId, filter: QueryFilter) -> anyhow::Result<Vec<Dividend>> { let client = db_client().await?;
+pub async fn get_dividends(user_id: &crate::database::models::auth::UserId, filter: QueryFilter) -> anyhow::Result<Vec<DividendRecord>> { let client = db_client().await?;
 let listing_changes = get_listing_changes().await?;
 
 let mut statement = String::from(
-    "SELECT isin, date, amount, broker, currency, amount_eur, \
-     withholding_tax, withholding_tax_currency FROM dividend WHERE user_id = $1",
+    "SELECT d.isin, d.date, d.amount, d.broker, d.currency, d.amount_eur, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN d.withholding_tax END AS withholding_tax, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN d.withholding_tax_currency END AS withholding_tax_currency \
+     FROM dividend d LEFT JOIN t212_activity_event provenance \
+       ON provenance.user_id = d.user_id AND provenance.dividend_id = d.id \
+     WHERE d.user_id = $1",
 );
 let owner = user_id.as_str();
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&owner];
@@ -72,7 +72,7 @@ for row in rows {
             continue;
         }
     }
-    dividends.push(Dividend {
+    dividends.push(DividendRecord {
         isin,
         date: row.get("date"),
         amount: row.get("amount"),

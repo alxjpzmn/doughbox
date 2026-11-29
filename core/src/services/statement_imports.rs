@@ -17,7 +17,7 @@ use crate::{
         },
         queries::statement_import::{self, ClaimedStatementImport},
     },
-    services::parsers::parse_file_for_upload,
+    services::parsers::{parse_file_for_upload, StatementImportContext},
 };
 
 const PARTIAL_IMPORT_WARNING: &str = "Some records may already have been imported; review them before uploading the file again.";
@@ -27,8 +27,8 @@ pub async fn status(user_id: &UserId) -> anyhow::Result<StatementImportsStatus> 
     statement_import::list(user_id, &db_client().await?).await
 }
 
-pub async fn enqueue(user_id: &UserId, files: &[StatementImportFile]) -> anyhow::Result<StatementImportsStatus> {
-    statement_import::enqueue(user_id, &mut db_client().await?, files).await
+pub async fn enqueue(user_id: &UserId, files: &[StatementImportFile], selected_account: Option<&str>) -> anyhow::Result<StatementImportsStatus> {
+    statement_import::enqueue(user_id, &mut db_client().await?, files, selected_account).await
 }
 
 /// The API owns this worker, not the browser or an individual upload request.
@@ -73,14 +73,15 @@ async fn worker(mut stop: watch::Receiver<bool>) {
 }
 
 async fn run_session(stop: watch::Receiver<bool>) -> anyhow::Result<()> {
-    let (db, connection) = db_connection().await?;
-    tokio::pin!(connection);
+    let (db, mut connection) = db_connection().await?;
     let (lost, receiver) = watch::channel(false);
     let session = run_locked_session(&db, stop, receiver);
     tokio::pin!(session);
     tokio::select! {
         biased;
         _ = &mut connection => {
+            // Release pending query senders before joining a session waiting on one.
+            drop(connection);
             // Dropping a blocking task's handle would NOT stop its parser.
             // Signal cancellation and join it before this session can return.
             let _ = lost.send(true);
@@ -169,10 +170,14 @@ fn spawn_parser(file: ClaimedStatementImport) -> ParserTask {
         };
         runtime.block_on(async {
             if *cancelled.borrow() { return ImportOutcome::Interrupted; }
+            let context = StatementImportContext {
+                statement_job_id: Some(file.id.to_string()),
+                trading212_account_id: file.trading212_account_id,
+            };
             tokio::select! {
                 biased;
                 _ = cancelled.changed() => ImportOutcome::Interrupted,
-                result = AssertUnwindSafe(parse_file_for_upload(&file.user_id, &file.contents, Path::new(&file.filename))).catch_unwind() => {
+                result = AssertUnwindSafe(parse_file_for_upload(&file.user_id, &file.contents, Path::new(&file.filename), &context)).catch_unwind() => {
                     match result {
                         Ok(Ok(())) => ImportOutcome::Succeeded,
                         Ok(Err(error)) => ImportOutcome::Failed(parser_error(error)),

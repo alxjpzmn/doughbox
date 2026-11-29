@@ -1,0 +1,31 @@
+.ds-tax-evidence, .ds-tax-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.ds-tax-evidence {
+  padding: 16px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-background);
+}
+.ds-tax-fact-group {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--ds-border-muted);
+}
+:is(.ds-tax-evidence, .ds-tax-source) .ds-metadata {
+  display: grid;
+  gap: 8px;
+  font: var(--ds-type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+:is(.ds-tax-evidence, .ds-tax-source) .ds-metadata > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  gap: 2px 12px;
+}
+:is(.ds-tax-evidence, .ds-tax-source) .ds-metadata dd { text-align: start; }
+.ds-tax-transaction > .ds-button { justify-self: start; }

@@ -1,0 +1,29 @@
+.ds-ambiguity {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px;
+  min-inline-size: 0; padding: var(--ds-panel-padding);
+  background: var(--ds-background); border-radius: var(--ds-radius-md); overflow-wrap: anywhere;
+}
+.ds-ambiguity-header, .ds-ambiguity-confirm { display: grid; gap: 8px; min-width: 0; }
+.ds-ambiguity-meta, .ds-ambiguity-actions { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+.ds-ambiguity-meta { justify-content: space-between; }
+.ds-ambiguity-kicker { font: var(--ds-type-label); color: var(--ds-text-muted); }
+.ds-ambiguity-source, .ds-ambiguity-confirm > p { font: var(--ds-type-secondary); color: var(--ds-text-muted); }
+.ds-ambiguity-pair {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 12px;
+}
+.ds-ambiguity-evidence {
+  display: grid; align-content: start; gap: 16px; min-inline-size: 0; padding: 16px;
+  border-radius: var(--ds-radius-rounded); background: var(--ds-surface-inset);
+}
+.ds-ambiguity-evidence > header, .ds-ambiguity-evidence dl { display: grid; gap: 5px; }
+.ds-ambiguity-evidence dl > div {
+  display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between;
+  gap: 2px 10px; padding-block: 4px; font: var(--ds-type-secondary);
+}
+.ds-ambiguity-evidence dt { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 5px; color: var(--ds-text-muted); }
+.ds-ambiguity-evidence dd { text-align: end; margin-inline-start: auto; min-width: 0; }
+.ds-ambiguity-evidence [data-different] dd { font: var(--ds-type-body-medium); }
+.ds-ambiguity-evidence .ds-amount { white-space: normal; }
+.ds-ambiguity-difference { font: var(--ds-type-caption); color: var(--ds-foreground); }
+.ds-ambiguity .ds-ambiguity-options { min-inline-size: 0; display: grid; gap: 2px; }
+.ds-ambiguity-confirm { padding: 12px 16px; border-radius: var(--ds-radius-rounded); background: var(--ds-surface-inset); }

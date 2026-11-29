@@ -1,0 +1,57 @@
+.ds-range-field .ds-range-trigger {
+  --control-min: var(--ds-control-touch-min); padding-block: 0; padding-inline-end: 0;
+  font: var(--ds-type-input); font-variant-numeric: tabular-nums;
+}
+.ds-range-trigger > :first-child { padding-block: var(--control-block); }
+.ds-range-indicator {
+  display: grid; place-items: center; flex: none; inline-size: var(--control-height); block-size: var(--control-height);
+  border: var(--field-action-border); border-radius: inherit;
+}
+.ds-range-panel.ds-calendar-panel {
+  --touch-floor: 44px;
+  gap: 8px; inline-size: min(368px, var(--calendar-available));
+}
+.ds-range-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; scroll-padding-block: 4px; }
+.ds-range-copy, .ds-range-inputs, .ds-range-status, .ds-range-footer { padding-inline: 6px; }
+.ds-range-copy { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.ds-range-copy h2 { font: var(--ds-type-h4); }
+.ds-range-copy p, .ds-range-status { font: var(--ds-type-secondary); color: var(--ds-text-muted); }
+.ds-range-status[data-invalid] { color: var(--ds-text-danger); }
+.ds-range-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 8px; }
+.ds-range-inputs .ds-control { text-align: center; font: var(--ds-type-input); font-variant-numeric: tabular-nums; }
+.ds-range-panel .ds-range-footer { align-items: start; }
+.ds-range-clear { margin-inline-end: auto; }
+
+/* DayPicker puts the range modifiers on the gridcell. Only a completed multi-day
+   interval has joining edges; an anchor or a one-day range keeps all four corners. */
+.ds-range-panel td.ds-range-anchor > .rdp-day_button {
+  background: var(--ds-background); color: var(--ds-text-action); border-color: currentColor;
+}
+.ds-range-panel td.rdp-range_start:not(.rdp-range_end) > .rdp-day_button {
+  border-start-end-radius: 0; border-end-end-radius: 0;
+}
+.ds-range-panel td.rdp-range_end:not(.rdp-range_start) > .rdp-day_button {
+  border-start-start-radius: 0; border-end-start-radius: 0;
+}
+.ds-range-panel td.rdp-range_middle > .rdp-day_button {
+  border-radius: 0; border-inline: 0;
+  border-block: 1px solid var(--ds-border);
+  background: var(--ds-background-tertiary); color: var(--ds-foreground); font-weight: 400;
+}
+.ds-range-panel td[data-selected] { --calendar-ring-offset: -4px; }
+.ds-range-panel td:is(.ds-range-anchor, .rdp-range_middle) { --calendar-ring: var(--ds-ring); }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-range-panel[data-state='open'] { animation: ds-range-in 140ms ease-out; }
+  .ds-range-panel[data-state='closed'] { animation: ds-range-out 100ms ease-in; pointer-events: none; }
+}
+@keyframes ds-range-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes ds-range-out { to { opacity: 0; } }
+@media (forced-colors: active) {
+  .ds-range-panel td[data-selected] > .rdp-day_button {
+    forced-color-adjust: none; background: Highlight; color: HighlightText;
+  }
+  .ds-range-panel td:is(.ds-range-anchor, .rdp-range_middle) > .rdp-day_button {
+    background: Canvas; color: CanvasText; border-color: CanvasText;
+  }
+  .ds-range-panel td[data-selected] { --calendar-ring: currentColor; }
+}

@@ -133,8 +133,6 @@ All new saved reports use that per-user directory. Missing own saved reports ret
 
 ### Agent-assisted trading
 
-Trading has three sections, ordered **Orders**, **Pies**, **Setup**. Orders contains pending approvals and recent history; Pies let's your view and approve pending Trading 212 Pie changes proposed by your agent; Setup contains the Trading 212 connection and agent access.
-
 To set up agent-assisted trading:
 
 1. Sign in to your fully enrolled account and set a persistent `TRADING_MASTER_KEY` on the server, then restart. Generate the broker encryption key once with `openssl rand -hex 32`; keep it separately from `AUTH_MASTER_KEY` and back it up independently of PostgreSQL. Losing or changing it makes saved broker credentials unreadable.
@@ -234,13 +232,13 @@ After partial batch success, submitted/open orders remain active at Trading 212;
 
 If a mutation succeeds but the following status refresh fails, the trading tab pauses further mutations instead of restoring an actionable stale state. Use **Retry / refresh status** to reconcile without repeating the mutation. A newly created token remains in tab memory while paused and is shown again after a successful refresh; rotating it resets the token's copy acknowledgement. Definite connection-validation rejections leave the form editable.
 
-Replacing/disconnecting the broker discards pending proposals and revokes agent access, but never cancels existing broker orders. Token rotation alone preserves proposals. Recent history tracks broker-reported order status; manage cancellations in Trading 212 and continue importing statements for portfolio/tax accounting. The tab shows all pending proposals plus the latest 50 processed/discarded proposals; older records remain in PostgreSQL.
+Replacing/disconnecting the broker discards pending proposals and revokes agent access, but never cancels existing broker orders. Token rotation alone preserves proposals. Recent history tracks broker-reported order status; manage cancellations in Trading 212 and use statement imports or live history sync for portfolio/tax accounting. The tab shows all pending proposals plus the latest 50 processed/discarded proposals; older records remain in PostgreSQL.
 
 `Open` is checked against Trading 212's [pending orders API](https://docs.trading212.com/api/orders/orders) (`GET /api/v0/equity/orders`); it is not inferred from successful submission. Orders no longer present there are checked against the latest 50 historical orders. The page refreshes every 10 seconds while idle, with broker status requests spaced at least 6 seconds apart. Order-status reconciliation skips submitting batches and updates only matched orders after the batch finishes; approved amounts and broker order IDs are preserved. Failed polls preserve the last-known state, and absence from both responses is not treated as a fill or cancellation. Grant the broker key order-read and order-history permissions as well as placement access.
 
 #### Trading 212 Pie lifecycle
 
-**Pies reflect your pie status on Trading 212, not Doughbox's imported portfolio.** Creation and duplication do not fund a Pie. Allocation/settings edits do not buy or sell shares, including holdings for removed targets. Continue importing statements for portfolio analysis.
+**Pies reflect your pie status on Trading 212, not Doughbox's imported portfolio.** Creation and duplication do not fund a Pie. Allocation/settings edits do not buy or sell shares, including holdings for removed targets. Use manual statement imports or opt-in live history sync for portfolio analysis.
 
 Trading 212 documents the [Pie endpoints as deprecated but still operational](<https://docs.trading212.com/api/pies-(deprecated).md>), with no further support/updates promised.
 
@@ -321,6 +319,32 @@ curl -H "Authorization: Bearer $DOUGHBOX_PERSONAL_WRITE_TOKEN" \
   -F 'files=@statement.csv' -F 'files=@statement.pdf' \
   http://localhost:8084/api/statement-imports
 ```
+
+#### Trading 212 CSV and daily live history
+
+**Trading → Setup → Live history sync** reuses the verified demo or live connection and persistent `TRADING_MASTER_KEY`. Live activity enters the portfolio. Demo activity and statements explicitly assigned to a demo account reconcile in a separate practice ledger: they do not affect holdings, prices, performance or taxes. If CSV export is unavailable, sync can use the account's authorized history lists instead.
+
+Enable **Daily (every 24 hours)** and select **Save schedule**. The first run is due immediately and continues without the browser. **Sync now** starts or joins a run without moving the daily deadline. Pausing stops future scheduled claims, not work already started. After downtime, one overdue catch-up run is claimed, not one per missed day.
+
+History lists do not provide currency-conversion events or income withholding. Missing withholding is **unreported**, not a reported zero. Income API responses return `null`; a tax calculation may provisionally credit zero without claiming zero was reported. A later statement can supply withholding only on an unambiguous match to the same account and transaction. Neither a replay nor **keep recorded amounts** overwrites the owner's decision.
+
+Initial CSV sync requests all API-accessible history from the Unix epoch in 365-day chunks. Sync records existing export IDs before requesting a new report, so restart recovery cannot adopt an older export for the same dates. History-list fallback resumes from its saved page; coverage advances only after all feeds and outstanding reviews complete. Subsequent runs overlap the last seven days. Use **Rescan all history** for older missing activity or corrections. Rotating keys for the same account preserves history and settings; disconnecting or switching accounts pauses the old schedule and cancels old-generation work.
+
+The shared CSV importer records executed trades, gross dividends/withholding, signed cash and share-lending interest, and FX conversions. History fill charges—including conversion fees, stamp duty, and commissions—are execution fees, enriched in their original currencies before summing in EUR, not income-tax withholding. Malformed history timestamps fail the page before coverage advances. Deposits, withdrawals, transfers, card activity and standalone cash fees are counted as skipped actions, not invented cash holdings. API and manual CSV observations reconcile to the same ledger while preserving separate legitimate occurrences. Shared broker IDs require one-to-one execution cardinality; accepted timestamp corrections remain discoverable through their recorded observation fingerprints.
+
+In **Timeline → Import**, select a Trading 212 account only if it produced the statements. The selection applies only to detected Trading 212 CSVs and returns to **Unassigned** after the batch is accepted. Multipart clients may send one optional `trading212_account_id` text field (maximum 128 bytes). Trading 212 jobs commit their queue result with the ledger and review rows: recovery preserves committed counts rather than asking you to upload again. **Review required** means the file was parsed but some matches are unresolved.
+
+Use **Review matches** for ambiguous associations, conflicting IDs, or changes to amounts, fees or settlement rates. Choose **Same transaction — keep recorded amounts**, **Separate transaction**, or leave the row unresolved. Candidates show the original observations when available; reconstructed ledger values are labeled separately. Accepting a difference applies only to the values displayed. If they change, refresh the candidate and acknowledge the new values. Review remains available after disconnecting; pre-feature payments already collapsed by content hashing cannot be reconstructed without source evidence.
+
+Timeline cards show **Auto-imported** only when the API importer originally created that ledger event, with its original import time in the tooltip. New manual events show **CSV import**. Reconciling pre-feature history leaves its original IDs and unknown import time intact; later CSV/API observations never change creation attribution. Portfolio, performance and tax calculation refreshes remain separate operations, as with statement imports.
+
+The history-list fallback requires `history:orders`, `history:dividends`, and `history:transactions` in addition to existing trading reads. A `403` names a missing scope only when the broker response identifies it; a refused CSV export is not by itself evidence that history access is missing. Working trading access is not disconnected. Account-scoped admission is shared across users, keys, trading and sync, with persistent broker-directed cooldowns. Status/review reads never request broker exports. Sync management (`GET /api/trading/sync`, `PUT /scheduler`, `POST /runs`, and `GET`/`POST /reviews` beneath that path) is owner-local and browser-only; personal REST and MCP tokens cannot manage it.
+
+Schedule and run requests must include `account_id` and `connection_generation` from the displayed sync status. A stale request returns `409` without changing the new connection. Offline or stale-status views disable mutations instead of replaying them.
+
+**Compatibility limit:** isolated fixtures verify the workflow, not Trading 212's live export format, signed-download host or earliest/maximum historical range. Those broker details require an authorized read-only live compatibility check. A rejected/unknown interval remains failed, never silently treated as empty or as complete history.
+
+**Upgrading existing sync data:** If an unfinished history-list run has committed pages but no saved page identities, the migration stops that run. Start a new sync; its committed events, review decisions and previous coverage are retained. Identifiable demo-only events move to practice storage. Ambiguous legacy or mixed-source portfolio rows are preserved rather than guessed. For accounts with affected saved reports, regenerate performance and tax reports; previous files are retained under `output/users/<id>/before-practice-isolation/`.
 
 ### REST API
 

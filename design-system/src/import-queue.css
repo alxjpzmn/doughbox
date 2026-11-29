@@ -1,0 +1,42 @@
+.ds-import-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.ds-import-queue-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--ds-border-muted);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-background);
+  overflow-wrap: anywhere;
+}
+.ds-import-queue-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.ds-import-queue-file {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+}
+.ds-import-queue-file strong {
+  font: var(--ds-type-body-medium);
+  white-space: pre-wrap;
+}
+.ds-import-queue-file p, .ds-import-queue-counts {
+  color: var(--ds-text-muted);
+  font: var(--ds-type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.ds-import-queue-error { background: var(--ds-background-secondary); }
+.ds-import-queue-error > div { font: var(--ds-type-secondary); white-space: pre-wrap; }
+.ds-import-queue-row > .ds-button { justify-self: start; }

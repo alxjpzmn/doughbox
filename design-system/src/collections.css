@@ -1,0 +1,47 @@
+.ds-table-filters, .ds-table-selection {
+  --touch-floor: var(--ds-control-touch-min);
+  min-inline-size: 0;
+  padding: 16px;
+  border-radius: var(--ds-radius-md);
+  overflow-wrap: anywhere;
+}
+.ds-table-filters { display: grid; gap: 8px; background: var(--ds-background); }
+.ds-table-search-row, .ds-table-chips, .ds-table-selection, .ds-table-selection-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+}
+.ds-table-search-row { align-items: end; }
+.ds-table-search-row > .ds-field { flex: 1 1 14rem; }
+.ds-table-search-row > *, .ds-table-selection-actions > * { max-inline-size: 100%; }
+.ds-table-chips { gap: 0 8px; }
+.ds-table-selection { background: var(--ds-background-tertiary); }
+.ds-table-selection-summary {
+  display: grid; flex: 1 1 10rem; min-inline-size: 0;
+  font: var(--ds-type-secondary); color: var(--ds-text-muted);
+}
+.ds-table-selection-summary strong { font: var(--ds-type-label); color: var(--ds-foreground); font-variant-numeric: tabular-nums; }
+.ds-table-selection-actions { min-inline-size: 0; max-inline-size: 100%; }
+.ds-table-selection-actions .ds-button[aria-disabled='true'] {
+  --action-tint-hover: transparent; --action-tint-pressed: transparent;
+  color: var(--ds-text-subtle); border-color: var(--ds-border-muted); cursor: not-allowed;
+}
+
+.ds-table-scroll-hint { display: none; }
+.ds-scroll[data-overflow-x] > .ds-table-scroll-hint {
+  display: block; position: sticky; inset-inline-start: 0;
+  padding: 8px 12px; overflow-wrap: anywhere; font: var(--ds-type-caption); color: var(--ds-text-muted);
+}
+.ds-table { --ds-table-check-width: 52px; }
+.ds-table .ds-table-check-cell { inline-size: var(--ds-table-check-width); padding: 4px; }
+.ds-table-check-cell .ds-choice { inline-size: 44px; justify-content: center; gap: 0; padding: 0; }
+.ds-table tr[data-selected] { background: var(--ds-action-tint-primary-hover); }
+@media (hover: hover) {
+  .ds-table tbody tr:has(th[scope='row']):not([aria-busy], [data-selected]):hover { background: var(--ds-background-secondary); }
+}
+.ds-table tr[aria-busy='true'] { height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-table tr:has(> .ds-table-check-cell) { transition: background-color 120ms ease-out; }
+}
+@media (forced-colors: active) {
+  .ds-table-selection-actions .ds-button[aria-disabled='true'] { color: GrayText; border-color: GrayText; }
+  .ds-table tr[data-selected] .ds-table-check-cell { border-inline-start: 2px solid Highlight; }
+}
