@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tabled::Tabled;
 use typeshare::typeshare;
 use utoipa::ToSchema;
@@ -8,7 +8,7 @@ use utoipa::ToSchema;
 use super::asset::{InterestOrigin, TaxTreatment};
 
 #[typeshare]
-#[derive(Debug, Clone, Tabled, Serialize, ToSchema)]
+#[derive(Debug, Clone, Tabled, Serialize, Deserialize, ToSchema)]
 pub struct InterestPayment {
     pub date: DateTime<Utc>,
     pub amount: Decimal,
@@ -31,7 +31,9 @@ pub struct InterestRecord {
     pub principal: Option<String>,
     pub currency: String,
     pub amount_eur: Decimal,
+    #[typeshare(typescript(type = "string | null"))]
     pub withholding_tax: Option<Decimal>,
+    #[typeshare(typescript(type = "string | null"))]
     pub withholding_tax_currency: Option<String>,
     pub tax_treatment: TaxTreatment,
     pub origin: InterestOrigin,

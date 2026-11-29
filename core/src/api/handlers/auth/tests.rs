@@ -159,6 +159,57 @@ async fn data(response: Response) -> Value {
 
 #[tokio::test]
 #[ignore = "Requires dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
+async fn income_database_router_preserves_owner_scoped_withholding_evidence() {
+    let f = Fixture::new().await;
+    // Both owners have identical financial IDs but opposite evidence for the
+    // zero and unknown rows. Legacy rows have no Trading 212 provenance.
+    for (owner, unknown) in [(&f.alice, "unknown"), (&f.bob, "zero")] {
+        let owner = owner.as_str();
+        f.db.execute(
+            "INSERT INTO asset(user_id,id,name,asset_class,currency,unit_label,current_interest_rate_percent)
+             VALUES ($1,'cash','Cash','CashAccount','EUR','EUR',0)", &[&owner],
+        ).await.unwrap();
+        f.db.execute(
+            "INSERT INTO dividend(user_id,id,date,isin,amount,broker,currency,amount_eur,withholding_tax,withholding_tax_currency)
+             SELECT $1,id,'2026-01-01','test-isin',10,id,'EUR',10,tax,'EUR'
+             FROM (VALUES ('unknown',0),('zero',0),('legacy',2)) AS v(id,tax)", &[&owner],
+        ).await.unwrap();
+        f.db.execute(
+            "INSERT INTO interest(user_id,id,date,asset_id,amount,broker,principal,currency,amount_eur,withholding_tax,withholding_tax_currency)
+             SELECT $1,id,'2026-01-01','cash',10,id,'Cash','EUR',10,tax,'EUR'
+             FROM (VALUES ('unknown',0),('zero',0),('legacy',2)) AS v(id,tax)", &[&owner],
+        ).await.unwrap();
+        for (kind, key) in [("dividend", "dividend_id"), ("interest", "interest_id")] {
+            f.db.execute(&format!(
+                "INSERT INTO t212_activity_event(user_id,id,kind,{key},fingerprint,created_via,withholding_tax_reported)
+                 SELECT $1,$2 || id,$2,id,id,'trading212_api',id <> $3 FROM (VALUES ('unknown'),('zero')) AS v(id)"
+            ), &[&owner, &kind, &unknown]).await.unwrap();
+        }
+    }
+    for path in ["/api/dividends", "/api/interest", "/api/assets/cash"] {
+        let response = f.request("GET", path, Body::empty(), &[("cookie", &f.cookie)]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = data(response).await;
+        let rows = if path == "/api/assets/cash" {
+            &body["activity"]["activity"]["interest"]
+        } else { &body };
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 3, "{path}");
+        for (broker, tax, currency) in [
+            ("unknown", Value::Null, Value::Null),
+            ("zero", json!("0"), json!("EUR")),
+            ("legacy", json!("2"), json!("EUR")),
+        ] {
+            let row = rows.iter().find(|row| row["broker"] == broker).unwrap();
+            assert_eq!(row.get("withholding_tax"), Some(&tax), "{path}: {broker}");
+            assert_eq!(row.get("withholding_tax_currency"), Some(&currency), "{path}: {broker}");
+        }
+    }
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "Requires dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
 async fn pricing_database_router_error_details_require_an_admin_browser_session() {
     use crate::{
         database::queries::{background_job, price_scheduler},

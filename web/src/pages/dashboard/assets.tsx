@@ -1069,9 +1069,9 @@ const getHistoryItems = (detail: AssetDetailRecord): HistoryItem[] => {
           record.currency !== "EUR" ? `${formatCurrency(Number(record.amount_eur))} EUR equivalent` : undefined,
           record.broker,
           record.principal,
-          record.withholding_tax && Number(record.withholding_tax) > 0
+          record.withholding_tax != null
             ? `WHT ${formatCurrency(Number(record.withholding_tax), record.withholding_tax_currency || record.currency)}`
-            : undefined,
+            : "WHT unreported",
         ].filter(Boolean).join(" · "),
         taxTreatment: record.tax_treatment,
         removeEndpoint: `${BASE_URL}/assets/${detail.asset.id}/interest/${record.id}`,

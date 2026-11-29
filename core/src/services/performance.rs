@@ -8,7 +8,7 @@ use tabled::Tabled;
 use typeshare::typeshare;
 
 use crate::database::{
-    models::{auth::UserId, dividend::Dividend, trade::Trade},
+    models::{auth::UserId, dividend::DividendRecord, trade::Trade},
     queries::{
         composite::get_all_trades,
         dividend::get_dividends,
@@ -382,7 +382,7 @@ async fn load_security_accounting(
 /// Inputs carry canonical ISINs from the shared trade/dividend query normalization.
 fn security_costs_from_records(
     groups: &[TradeGroup],
-    dividends: &[Dividend],
+    dividends: &[DividendRecord],
     isin_filter: Option<&str>,
     broker_filter: Option<&str>,
     as_of: DateTime<Utc>,
@@ -508,16 +508,16 @@ mod threshold_tests {
 
     use chrono::TimeZone;
 
-    fn dividend(day: u32, isin: &str, broker: &str, amount_eur: Decimal) -> Dividend {
-        Dividend {
+    fn dividend(day: u32, isin: &str, broker: &str, amount_eur: Decimal) -> DividendRecord {
+        DividendRecord {
             isin: isin.into(),
             date: Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).unwrap(),
             amount: amount_eur * dec!(10),
             broker: broker.into(),
             currency: "USD".into(),
             amount_eur,
-            withholding_tax: dec!(999),
-            withholding_tax_currency: "USD".into(),
+            withholding_tax: Some(dec!(999)),
+            withholding_tax_currency: Some("USD".into()),
         }
     }
 

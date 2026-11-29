@@ -1,0 +1,54 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Start/Welcome" />
+
+# Doughbox · Design System
+
+One finance UI for activity, accounts, investment, reporting and operations.
+The navigation model and workflows are proposals, not production route changes.
+
+## Start with the library map
+
+Open **Start → Library map** to find the canonical FigCraft ID, React export,
+and story coverage. Filter by coverage, or search for a family, legacy name,
+React export or FigCraft node ID. Each card lists all its runnable examples.
+
+- **Implemented**: a named package export runs in Storybook. Check its notes for
+  any native variants still missing in React.
+- **Composed**: use the listed shared export; do not create another public component.
+- **Planned**: native design contract only. Start with the existing design and
+  add the implementation and edge-case stories together.
+
+## Use the viewport and theme toolbars independently
+
+The iOS and Android fixtures simulate screen sizes and safe areas. They do not
+prove installed mode, keyboard behavior, browser permissions or offline service
+worker behavior. Verify those on physical devices.
+
+## Typography
+
+Open **Foundations → Theme and type → Type Scale** for the size and line height
+of each role. **App → Unified PWA → Desktop Activity** shows how the 28px
+monthly total, 16px row amounts and 13px account metadata read together.
+
+Open **Foundations → Theme and type → Typeface Stack** to compare Inter for
+the interface and financial figures, Newsreader for _editorial emphasis_, and
+the local SF Mono–first stack for `code`. The web fonts ship with the library.
+
+## Try the controls
+
+In **Fields → Controls → Choice Controls**, click a radio’s description or
+use the arrow keys. **Calendar Date** supports direct entry and a day grid.
+In **Overlays → Dialog and sheet → Calendar In Sheet**, try clearing the date
+and cancelling the sheet to keep the original value.
+In **App → Unified PWA → Spending Report**, edit both date bounds before applying a
+filter. Use **Purchase report actions** to hide amounts or clear the period.
+In **App → Unified PWA → Holdings directory**, search for “gold”. Move between
+the manual and imported results, then select one and open its **Price evidence**.
+**Fields → Instrument lookup → Search Recovery** exercises an interrupted lookup
+without losing the applied filter. **Fields → Controls → Local Time** shows why
+a date-only receipt and a midnight transaction must stay distinct.
+
+This Storybook never calls a live account or trading API. Examples use synthetic
+values. Selection is not approval; financial arithmetic and authentication live
+outside the UI package.

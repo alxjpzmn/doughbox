@@ -7,6 +7,8 @@
   "scripts": {
     "core": "pnpm --filter @doughbox/core --",
     "web": "pnpm --filter @doughbox/web --",
+    "storybook": "pnpm --filter @doughbox/design-system storybook",
+    "build:storybook": "pnpm --filter @doughbox/design-system build-storybook",
     "dev": "concurrently -n \"@doughbox/core,@doughbox/web\" -c \"blue,green\" \"pnpm core dev\" \"pnpm web dev\"",
     "preview": "concurrently -n \"@doughbox/core,@doughbox/web\" -c \"blue,green\" \"pnpm core dev\" \"pnpm web preview\"",
     "test": "pnpm core test",

@@ -1,0 +1,22 @@
+.ds-access-card, .ds-access-form, .ds-access-factor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-inline-size: 0;
+  gap: 16px;
+}
+.ds-card.ds-access-card {
+  inline-size: min(100%, 26rem);
+  padding: var(--ds-panel-padding);
+}
+.ds-access-title { font: var(--ds-type-dialog); letter-spacing: var(--ds-track-dialog); }
+.ds-access-description { font: var(--ds-type-secondary); color: var(--ds-text-muted); }
+.ds-access-note { font: var(--ds-type-caption); color: var(--ds-text-muted); }
+.ds-access-factor { gap: 4px; }
+.ds-access-factor > .ds-button { justify-self: start; }
+.ds-access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-access-dialog-actions { justify-content: flex-end; }
+@media (max-width: 767px), (any-pointer: coarse) {
+  .ds-access-card .ds-button, .ds-access-form .ds-button { min-block-size: 44px; }
+  .ds-access-form .ds-control { font-size: max(16px, 1rem); }
+}

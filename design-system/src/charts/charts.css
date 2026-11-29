@@ -1,0 +1,88 @@
+.ds-chart {
+  --ds-chart-gap: color-mix(in srgb, var(--ds-text-muted) 42%, transparent);
+  --ds-chart-expense-primary: light-dark(var(--ds-geist-gray-500), var(--ds-geist-gray-900));
+  --ds-chart-expense-secondary: light-dark(var(--ds-geist-gray-300), var(--ds-geist-gray-1000));
+  display: grid; gap: 16px; width: 100%; min-width: 0; margin: 0; padding: clamp(14px, 3vw, 24px);
+  background: var(--ds-background); color: var(--ds-foreground); border-radius: var(--ds-radius-md);
+  overflow-wrap: anywhere;
+}
+.ds-chart > *, .ds-chart-readout > * { min-inline-size: 0; }
+.ds-chart-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.ds-chart figcaption p, .ds-chart-note, .ds-chart-readout p, .ds-chart-state { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-chart figcaption p { margin-block-start: 4px; }
+.ds-chart-legend { display: flex; flex-wrap: wrap; align-items: start; gap: 5px 16px; list-style: none; padding: 0; font: var(--ds-type-secondary); }
+.ds-chart-legend li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 6px; min-width: 0; }
+/* Center every sample on the label's first line, even when subsequent lines wrap. */
+.ds-chart-legend svg { margin-block-start: calc((1lh - 10px) / 2); }
+@media (forced-colors: active) {
+  .ds-chart { --ds-chart-gap: CanvasText; }
+  .ds-chart-hatch, .ds-chart-gap, .ds-chart-legend [data-mark='hatch'] { forced-color-adjust: none; }
+}
+.ds-chart-grid {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 8px;
+  padding: 2px 7px 2px 2px; font: var(--ds-type-caption); font-variant-numeric: lining-nums tabular-nums;
+  color: var(--ds-text-muted);
+}
+.ds-chart-grid:has(.ds-chart-point) { padding-inline-end: 11px; }
+.ds-chart-y { display: flex; flex-direction: column; align-items: end; justify-content: space-between; max-width: 6em; min-height: 11rem; }
+.ds-chart-draw { position: relative; min-width: 0; margin-block: .5rem; cursor: crosshair; }
+.ds-chart-svg { position: absolute; inset: 0; overflow: visible; }
+.ds-chart-gridline { stroke: var(--ds-border-muted); }
+.ds-chart-visual { position: relative; }
+.ds-chart-popover { position: absolute; z-index: 2; inset-block-start: 4px; max-width: min(14rem, 48%); }
+.ds-chart-popover[data-side='start'] { inset-inline-start: 4px; }
+.ds-chart-popover[data-side='end'] { inset-inline-end: 4px; }
+.ds-chart-popover .ds-chart-readout { background: var(--ds-background); border: 1px solid var(--ds-border-muted); box-shadow: 0 3px 12px var(--ds-surface-shadow); }
+.ds-chart-zero { stroke: var(--ds-border); }
+.ds-chart-guide { stroke: var(--ds-border); stroke-dasharray: 2 4; }
+/* Round the free end of each flow, never the edge touching the zero line. */
+.ds-chart-flow-in { clip-path: inset(0 round 3px 3px 0 0) fill-box; }
+.ds-chart-flow-out { clip-path: inset(0 round 0 0 3px 3px) fill-box; }
+.ds-chart-x { grid-column: 2; display: flex; justify-content: space-between; gap: 1em; }
+.ds-chart-x:not([data-categories]) > span:last-child:not(:first-child) { text-align: end; }
+.ds-chart-x:not([data-categories]) > span:only-child { margin-inline: auto; }
+.ds-chart-x[data-categories] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; }
+.ds-chart-x[data-categories] > span { text-align: center; padding-inline: 2px; }
+.ds-chart-axis-title { grid-column: 2; text-align: center; font: var(--ds-type-secondary); }
+.ds-chart-readout, .ds-chart-state { border-radius: var(--ds-radius-rounded); background: var(--ds-surface-inset); padding: 12px 16px; }
+.ds-chart-readout { display: grid; gap: 8px 20px; min-width: 0; overflow-wrap: anywhere; font: var(--ds-type-data); }
+.ds-chart-readout:has(.ds-chart-picker-control) { display: flex; flex-wrap: wrap; align-items: center; }
+.ds-chart-picker-label, .ds-chart-readout p { flex-basis: 100%; }
+.ds-chart-picker-label { cursor: pointer; }
+.ds-chart-picker-control, .ds-chart-picker-control + :is(.ds-chart-note, dl) { flex: 1 1 14rem; }
+.ds-chart-readout p { grid-column: 1 / -1; }
+.ds-chart-readout dl { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 20px; }
+.ds-chart-readout dl > div { min-width: 0; }
+.ds-chart-readout dt { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-chart-readout dd { font: var(--ds-type-receipt); font-variant-numeric: lining-nums tabular-nums; }
+.ds-chart-picker-control { position: relative; min-width: 0; max-inline-size: 24rem; }
+.ds-chart-picker-control select { appearance: none; max-inline-size: 100%; padding-inline-end: 44px; cursor: pointer; }
+.ds-chart-picker-control svg { position: absolute; inset-inline-end: 16px; inset-block: 0; margin-block: auto; pointer-events: none; }
+.ds-chart-state { display: grid; justify-items: start; gap: 8px; }
+.ds-chart-state > [role='alert'] { color: var(--ds-text-danger); }
+.ds-chart-state .ds-skeleton { width: 60%; }
+.ds-chart > .ds-disclosure { border-top: 1px solid var(--ds-border-muted); border-radius: 0; padding-block-start: 8px; }
+.ds-chart > .ds-disclosure > div { padding-inline: 0; }
+.ds-chart-distribution { display: grid; gap: 8px; }
+.ds-chart-segments { position: relative; display: flex; width: 100%; }
+.ds-chart-origin { position: absolute; height: 20px; inset-block: 0; margin-block: auto; border-inline-start: 1px solid var(--ds-text-muted); pointer-events: none; }
+.ds-chart-segment { display: grid; align-items: center; min-block-size: 44px; flex-basis: 0; min-width: 0; cursor: crosshair; }
+.ds-chart-segment > span { height: 8px; border-radius: var(--ds-radius-full); background: currentColor; margin-inline: min(2px, 5%); }
+.ds-chart-segment[data-negative] > span, .ds-chart-track i[data-negative] {
+  background: repeating-linear-gradient(120deg, currentColor 0 3px, var(--ds-background) 3px 5px); border: 1px solid currentColor;
+}
+.ds-chart-segment[data-active] > span { outline: 1px solid currentColor; outline-offset: 1px; }
+.ds-chart-rank { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.ds-chart-rank button {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 6px 12px; align-items: baseline;
+  width: 100%; min-height: 44px; padding: 8px; text-align: start; background: none; color: inherit;
+  font: var(--ds-type-secondary); border: 0; border-radius: var(--ds-radius-rounded); overflow-wrap: anywhere;
+}
+.ds-chart-rank .ds-amount { text-align: end; }
+.ds-chart-rank button[aria-pressed='true'] { background: var(--ds-surface-inset); }
+.ds-chart-track { position: relative; grid-column: 1 / -1; height: 8px; background: var(--ds-background-tertiary); border-radius: var(--ds-radius-full); }
+.ds-chart-track i { position: absolute; color: var(--ds-chart-day-to-day); height: 100%; border-radius: inherit; background: currentColor; }
+.ds-chart-track i[data-zero] { border-inline-start: 2px solid var(--ds-border); }
+@media (hover: hover) {
+  .ds-chart-rank button:hover { background: var(--ds-background-tertiary); }
+}

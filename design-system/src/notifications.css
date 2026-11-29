@@ -1,0 +1,78 @@
+.ds-toast-viewport {
+  position: fixed; z-index: 63; inset-block-start: calc(var(--ds-inset-top) + 12px);
+  inset-inline: calc(var(--ds-inset-left) + 12px) calc(var(--ds-inset-right) + 12px);
+  display: grid; gap: 8px; max-inline-size: 24rem; margin: 0 0 0 auto; padding: 0;
+  max-block-size: calc(100dvh - var(--ds-inset-top) - var(--ds-inset-bottom) - 24px);
+  overflow: auto; overscroll-behavior: contain; list-style: none; pointer-events: none;
+}
+.ds-toast {
+  min-inline-size: 0;
+  background: var(--ds-background-tertiary); color: var(--ds-foreground); border-radius: var(--ds-radius-rounded);
+  pointer-events: auto; --toast-touch-action: pan-y pinch-zoom; overflow-wrap: anywhere;
+}
+.ds-toast-content { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; }
+.ds .ds-toast:focus-visible, .ds .ds-toast-viewport:focus-visible { outline-offset: -2px; }
+.ds-toast-message { flex: 1; min-inline-size: 0; font: var(--ds-type-data); }
+.ds-toast .ds-icon-button { flex: none; inline-size: 44px; block-size: 44px; }
+.ds-toast[data-tone='success'] .ds-toast-content > svg { color: var(--ds-text-success); }
+.ds-toast[data-tone='error'] .ds-toast-content > svg { color: var(--ds-text-danger); }
+.ds-toast[data-swipe='move'] { transform: translateX(var(--radix-toast-swipe-move-x)); }
+
+@media (max-width: 600px) {
+  .ds-toast-viewport {
+    --toast-floor: calc(var(--ds-portal-dock-inset, var(--ds-inset-bottom)) + 16px);
+    inset-block: auto var(--toast-floor);
+    inset-inline: calc(var(--ds-inset-left) + 16px) calc(var(--ds-inset-right) + 16px);
+    max-inline-size: none; max-block-size: calc(100dvh - var(--toast-floor) - var(--ds-inset-top) - 16px);
+    margin: 0; gap: 0; grid-auto-rows: max-content;
+  }
+  .ds-toast-viewport:not(:empty) { pointer-events: auto; }
+  .ds-toast {
+    position: relative; isolation: isolate; display: grid; grid-template-rows: 1fr;
+    background: transparent; --toast-touch-action: pinch-zoom;
+    translate: var(--toast-drag-x, 0px) var(--toast-drag-y, 0px);
+  }
+  .ds-toast-viewport[data-scrollable] .ds-toast { --toast-touch-action: pan-y pinch-zoom; }
+  .ds-toast:not(:last-child) { margin-block-end: 14px; }
+  .ds-toast::before {
+    content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit;
+    background: var(--ds-background-tertiary); box-shadow: inset 0 0 0 1px var(--ds-border-muted);
+  }
+  .ds-toast-clip { min-block-size: 0; overflow: clip; }
+  /* Only the newest card sets the resting height. Expansion uses each message's natural height. */
+  .ds-toast-viewport:not(:focus-within):not(:hover[data-hovered]) {
+    & > .ds-toast:not(:last-child) { grid-template-rows: 0fr; padding-block-start: 8px; margin: 0; scale: .95 1; }
+    & > .ds-toast:not(:last-child)::before { inset-block-end: -16px; }
+    & > .ds-toast:not(:last-child) .ds-toast-clip { visibility: hidden; }
+    & > .ds-toast:nth-last-child(3) { scale: .9 1; }
+    & > .ds-toast:nth-last-child(n+4) { display: none; }
+  }
+  .ds-toast[data-state='closed'] { pointer-events: none; }
+}
+
+.ds-tooltip {
+  z-index: 63; max-inline-size: min(19rem, var(--radix-tooltip-content-available-width));
+  padding: 7px 10px; border-radius: 8px; font: var(--ds-type-caption); overflow-wrap: anywhere;
+  color: var(--ds-background); background: var(--ds-foreground); transform-origin: var(--radix-tooltip-content-transform-origin);
+}
+.ds-tooltip-arrow { fill: var(--ds-foreground); }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-tooltip[data-state='delayed-open'], .ds-toast[data-state='open']:not([data-swipe]) { animation: ds-popover-in 140ms ease-out; }
+  .ds-toast[data-swipe='cancel'] { transition: transform 120ms ease-out; }
+  .ds-toast[data-swipe='end'] { animation: ds-toast-swipe-out 120ms ease-in forwards; }
+  @keyframes ds-toast-swipe-out { from { transform: translateX(var(--radix-toast-swipe-end-x)); } to { transform: translateX(100%); opacity: 0; } }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
+  .ds-toast { transition: grid-template-rows 220ms, padding 220ms, margin 220ms, scale 220ms, translate 160ms ease-out; }
+  .ds-toast[data-dragging] { transition: none; user-select: none; }
+  .ds-toast[data-state='open']:not([data-swipe]) { animation: ds-toast-rise 220ms cubic-bezier(.2,.8,.2,1); }
+  .ds-toast[data-state='closed'] { animation: ds-toast-leave 160ms ease-in forwards; }
+  .ds-toast[data-exit='right'] { --leave-x: 100%; --leave-y: 0%; }
+  @keyframes ds-toast-rise { from { opacity: 0; translate: 0 100%; } }
+  @keyframes ds-toast-leave {
+    to { opacity: 0; translate: calc(var(--toast-drag-x, 0px) + var(--leave-x, 0%)) calc(var(--toast-drag-y, 0px) + var(--leave-y, 100%)); }
+  }
+}
+@media (forced-colors: active) {
+  .ds-tooltip, .ds-toast { outline: 1px solid CanvasText; outline-offset: -1px; }
+}

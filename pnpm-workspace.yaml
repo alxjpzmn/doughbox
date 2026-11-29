@@ -1,6 +1,7 @@
 packages:
   - "core"
   - "web"
+  - "design-system"
 # Retain native optional dependencies when sharing a checkout with macOS/Linux.
 supportedArchitectures:
   os:

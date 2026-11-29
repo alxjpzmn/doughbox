@@ -9,6 +9,7 @@
     "build:docker": "tsc && vite build",
     "preview": "vite preview --outDir ../core/dist",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/trading-review.test.mjs tests/trading-imports.browser.test.mjs",
     "upgrade": "pnpm up"
   },
   "dependencies": {
@@ -49,6 +50,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "agentation": "^3.1.2",
+    "playwright": "1.58.2",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
     "vite-plugin-pwa": "^2.0.0"

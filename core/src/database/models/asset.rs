@@ -518,7 +518,9 @@ pub struct LinkedAssetInterest {
     pub principal: Option<String>,
     pub currency: String,
     pub amount_eur: Decimal,
+    #[typeshare(typescript(type = "string | null"))]
     pub withholding_tax: Option<Decimal>,
+    #[typeshare(typescript(type = "string | null"))]
     pub withholding_tax_currency: Option<String>,
     pub tax_treatment: TaxTreatment,
     pub origin: InterestOrigin,

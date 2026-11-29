@@ -1,0 +1,36 @@
+.ds-enrollment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  align-content: start;
+  gap: 16px;
+  box-sizing: border-box;
+  inline-size: min(100%, 26rem);
+  min-inline-size: 0;
+  padding: var(--ds-panel-padding);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-background);
+  overflow-wrap: anywhere;
+}
+.ds-enrollment-intro, .ds-enrollment-hint { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-enrollment-hint { font: var(--ds-type-caption); }
+.ds-enrollment-form { display: grid; justify-items: start; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ds-enrollment-form, .ds-enrollment .ds-field { inline-size: 100%; min-inline-size: 0; }
+.ds-enrollment-qr { justify-self: center; inline-size: min(100%, 152px); height: auto; image-rendering: pixelated; }
+.ds-enrollment-key input, .ds-enrollment input[autocomplete='one-time-code'] { font-family: var(--ds-font-code); }
+.ds-enrollment-secret {
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--ds-radius-rounded);
+  background: var(--ds-surface-inset);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.ds-enrollment-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 4px 8px; max-inline-size: 100%; }
+.ds-enrollment-actions .ds-copy { min-inline-size: 0; max-inline-size: 100%; }
+.ds-enrollment > .ds-one-time-secret { padding: 16px; border-radius: var(--ds-radius-rounded); background: var(--ds-surface-inset); }
+.ds-enrollment > .ds-one-time-secret .ds-enrollment-secret { padding: 0; }
+.ds-one-time-secret { gap: 12px; }
