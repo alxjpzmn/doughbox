@@ -133,6 +133,8 @@ All new saved reports use that per-user directory. Missing own saved reports ret
 
 ### Agent-assisted trading
 
+Trading has three sections, in order: **Orders** lists pending approvals and recent history; **Pies** lets you review and approve proposed Trading 212 Pie changes; **Setup** manages the broker connection, history sync, and agent access.
+
 To set up agent-assisted trading:
 
 1. Sign in to your fully enrolled account and set a persistent `TRADING_MASTER_KEY` on the server, then restart. Generate the broker encryption key once with `openssl rand -hex 32`; keep it separately from `AUTH_MASTER_KEY` and back it up independently of PostgreSQL. Losing or changing it makes saved broker credentials unreadable.
@@ -326,7 +328,7 @@ curl -H "Authorization: Bearer $DOUGHBOX_PERSONAL_WRITE_TOKEN" \
 
 Enable **Daily (every 24 hours)** and select **Save schedule**. The first run is due immediately and continues without the browser. **Sync now** starts or joins a run without moving the daily deadline. Pausing stops future scheduled claims, not work already started. After downtime, one overdue catch-up run is claimed, not one per missed day.
 
-History lists do not provide currency-conversion events or income withholding. Missing withholding is **unreported**, not a reported zero. Income API responses return `null`; a tax calculation may provisionally credit zero without claiming zero was reported. A later statement can supply withholding only on an unambiguous match to the same account and transaction. Neither a replay nor **keep recorded amounts** overwrites the owner's decision.
+History lists do not provide currency-conversion events or income withholding. Missing withholding is **unreported**, not a reported zero. Income API responses return `null`; a tax calculation may provisionally credit zero without claiming zero was reported. A later CSV assigned to the same account can supply withholding only for an unambiguous match to a transaction whose withholding is still unreported. This leaves other recorded amounts and creation attribution intact. Replays and **keep recorded amounts** do not overwrite the owner's decision. Older zeros are not reclassified without exact source evidence.
 
 Initial CSV sync requests all API-accessible history from the Unix epoch in 365-day chunks. Sync records existing export IDs before requesting a new report, so restart recovery cannot adopt an older export for the same dates. History-list fallback resumes from its saved page; coverage advances only after all feeds and outstanding reviews complete. Subsequent runs overlap the last seven days. Use **Rescan all history** for older missing activity or corrections. Rotating keys for the same account preserves history and settings; disconnecting or switching accounts pauses the old schedule and cancels old-generation work.
 
