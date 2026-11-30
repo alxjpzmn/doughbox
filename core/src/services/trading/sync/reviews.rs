@@ -19,7 +19,7 @@ use crate::{
         importers::trading212::{
             candidates_for_rows, canonical_timestamp, create_event, current_evidence_conflicts, fingerprint_native,
             insert_financial, legacy_fx_source_matches, legacy_income_key_matches, withholding_reported,
-            Candidate, PreparedT212Row, T212Financial,
+            Candidate, NewActivityEvent, PreparedT212Row, T212Financial,
         },
         shared::util::hash_string,
     },
@@ -600,7 +600,15 @@ async fn resolve_on(
                     id.clone()
                 } else {
                     let id = uuid::Uuid::new_v4().to_string();
-                    create_event(user_id, &tx, &id, account.as_deref(), kind, &candidate.fingerprint, "legacy", ledger_id, true).await?;
+                    create_event(user_id, &tx, NewActivityEvent {
+                        id: &id,
+                        account_id: account.as_deref(),
+                        kind,
+                        fingerprint: &candidate.fingerprint,
+                        source: "legacy",
+                        ledger_id,
+                        withholding_tax_reported: true,
+                    }).await?;
                     id
                 };
                 if account.is_some() {
@@ -618,7 +626,15 @@ async fn resolve_on(
                 let id = uuid::Uuid::new_v4().to_string();
                 let ledger_id = format!("t212:{id}");
                 insert_financial(user_id, &tx, &ledger_id, &row.financial, practice).await?;
-                create_event(user_id, &tx, &id, account.as_deref(), row.financial.kind(), &row.fingerprint, &sources[batch_id], &ledger_id, withholding_reported(row)).await?;
+                create_event(user_id, &tx, NewActivityEvent {
+                    id: &id,
+                    account_id: account.as_deref(),
+                    kind: row.financial.kind(),
+                    fingerprint: &row.fingerprint,
+                    source: &sources[batch_id],
+                    ledger_id: &ledger_id,
+                    withholding_tax_reported: withholding_reported(row),
+                }).await?;
                 (id, "inserted")
             }
         };

@@ -403,16 +403,14 @@ fn security_costs_from_records(
                 cost.invested_amount += performance.invested_amount;
                 cost.remaining_cost += performance.inventory * performance.unit_price;
             }
-            Err(error) => match error.downcast::<SecurityHistoryGap>() {
-                Ok(gap) => {
-                    cost.history_gaps.push(gap);
-                    cost.invested_amount += group.trades.iter()
-                        .filter(|trade| trade.date <= as_of && trade.direction == "Buy")
-                        .map(|trade| trade.eur_avg_price_per_unit * trade.units + trade.fees)
-                        .sum::<Decimal>();
-                }
-                Err(error) => return Err(error),
-            },
+            Err(error) => {
+                let gap = error.downcast::<SecurityHistoryGap>()?;
+                cost.history_gaps.push(gap);
+                cost.invested_amount += group.trades.iter()
+                    .filter(|trade| trade.date <= as_of && trade.direction == "Buy")
+                    .map(|trade| trade.eur_avg_price_per_unit * trade.units + trade.fees)
+                    .sum::<Decimal>();
+            }
         }
     }
     // A canonical holding's market value includes every broker. If any pool is

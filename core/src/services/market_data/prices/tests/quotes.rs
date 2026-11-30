@@ -470,7 +470,7 @@ async fn pricing_database_bulk_finish_failure_rolls_back_heads_revision_guards_c
     let mut writer = price::begin_file(&mut db, &job, "failed", &tracked, &eligible, &scope_hash).await.unwrap();
     writer.push(&[row]).await.unwrap();
     assert!(writer.finish("hash", None).await.is_err());
-    let quote = price::latest_prices(&db, &[original.isin.clone()]).await.unwrap().remove(0);
+    let quote = price::latest_prices(&db, std::slice::from_ref(&original.isin)).await.unwrap().remove(0);
     assert_eq!(quote.price, original.price);
     assert_eq!(quote.as_of.timestamp_nanos_opt(), Some(original.executed_ns));
     let source = db.query_one(
@@ -478,7 +478,7 @@ async fn pricing_database_bulk_finish_failure_rolls_back_heads_revision_guards_c
     ).await.unwrap();
     assert_eq!(source.get::<_, i32>(0), original.revision);
     assert_eq!(source.get::<_, Decimal>(1), original.price);
-    assert_eq!(price::quotes(&owner(), &db, &[original.isin.clone()]).await.unwrap()[0].price, Some(original.price));
+    assert_eq!(price::quotes(&owner(), &db, std::slice::from_ref(&original.isin)).await.unwrap()[0].price, Some(original.price));
     let state = db.query_one(
         "SELECT (SELECT count(*) FROM mifid_latest_price), (SELECT count(*) FROM mifid_price_revision),
          (SELECT count(*) FROM market_data_file), (SELECT count(*) FROM mifid_price_floor),

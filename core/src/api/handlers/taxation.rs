@@ -23,8 +23,10 @@ pub struct TaxationQuery {
     pub until_date: Option<String>,
 }
 
+type DateRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 impl TaxationQuery {
-    fn date_range(&self) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), ErrorResponse> {
+    fn date_range(&self) -> Result<DateRange, ErrorResponse> {
         let from = parse_optional_ymd_start(self.from_date.as_deref())?;
         // Include every transaction on the selected final day, including subsecond events.
         let until = parse_optional_ymd_end(self.until_date.as_deref())?

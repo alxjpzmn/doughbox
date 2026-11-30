@@ -32,7 +32,6 @@ pub(crate) struct Candidate {
 }
 
 impl Candidate {
-    pub fn identity(&self) -> String { format!("{}:{}", self.kind, self.ledger_id) }
     pub fn matches_fingerprint(&self, fingerprint: &str) -> bool {
         self.fingerprint==fingerprint || self.observed_fingerprints.contains(fingerprint)
     }
@@ -210,18 +209,39 @@ pub(crate) async fn insert_financial(user_id: &UserId, tx: &Transaction<'_>, id:
     Ok(())
 }
 
+pub(crate) struct NewActivityEvent<'a> {
+    pub id: &'a str,
+    pub account_id: Option<&'a str>,
+    pub kind: &'a str,
+    pub fingerprint: &'a str,
+    pub source: &'a str,
+    pub ledger_id: &'a str,
+    pub withholding_tax_reported: bool,
+}
+
 pub(crate) async fn create_event(
-    user_id: &UserId, tx: &Transaction<'_>, event_id: &str, account_id: Option<&str>,
-    kind: &str, fingerprint: &str, source: &str, ledger_id: &str, withholding_tax_reported: bool,
+    user_id: &UserId,
+    tx: &Transaction<'_>,
+    event: NewActivityEvent<'_>,
 ) -> anyhow::Result<()> {
-    let imported_at = if source == "legacy" { None } else { Some(Utc::now()) };
+    let imported_at = if event.source == "legacy" { None } else { Some(Utc::now()) };
     tx.execute("INSERT INTO t212_activity_event(user_id,id,account_id,kind,fingerprint,created_via,imported_at,
         trade_hash,dividend_id,interest_id,fx_conversion_id,practice_id,withholding_tax_reported)
         SELECT $1,$2,$3,$4,$5,$6,$7,CASE WHEN NOT practice AND $4='trade' THEN $8 END,
           CASE WHEN NOT practice AND $4='dividend' THEN $8 END,CASE WHEN NOT practice AND $4='interest' THEN $8 END,
           CASE WHEN NOT practice AND $4='fx' THEN $8 END,CASE WHEN practice THEN $8 END,$9
         FROM (SELECT EXISTS(SELECT 1 FROM t212_sync_account WHERE user_id=$1 AND id=$3 AND environment='demo') AS practice) a",
-        &[&user_id.as_str(),&event_id,&account_id,&kind,&fingerprint,&source,&imported_at,&ledger_id,&withholding_tax_reported]).await?;
+        &[
+            &user_id.as_str(),
+            &event.id,
+            &event.account_id,
+            &event.kind,
+            &event.fingerprint,
+            &event.source,
+            &imported_at,
+            &event.ledger_id,
+            &event.withholding_tax_reported,
+        ]).await?;
     Ok(())
 }
 
@@ -603,7 +623,15 @@ pub(crate) async fn apply_trading212_batch(
                     id.clone()
                 } else {
                     let id=uuid::Uuid::new_v4().to_string();
-                    create_event(user_id,&tx,&id,context.account_id.as_deref(),&candidate.kind,&candidate.fingerprint,"legacy",&candidate.ledger_id,true).await?;
+                    create_event(user_id, &tx, NewActivityEvent {
+                        id: &id,
+                        account_id: context.account_id.as_deref(),
+                        kind: &candidate.kind,
+                        fingerprint: &candidate.fingerprint,
+                        source: "legacy",
+                        ledger_id: &candidate.ledger_id,
+                        withholding_tax_reported: true,
+                    }).await?;
                     id
                 };
                 if replay_match.is_none() { enrich_withholding(user_id,&tx,row,candidate).await?; }
@@ -614,7 +642,15 @@ pub(crate) async fn apply_trading212_batch(
                 let event_id=uuid::Uuid::new_v4().to_string();
                 let ledger_id=format!("t212:{event_id}");
                 insert_financial(user_id,&tx,&ledger_id,&row.financial,practice).await?;
-                create_event(user_id,&tx,&event_id,context.account_id.as_deref(),row.financial.kind(),&row.fingerprint,context.source.as_str(),&ledger_id,withholding_reported(row)).await?;
+                create_event(user_id, &tx, NewActivityEvent {
+                    id: &event_id,
+                    account_id: context.account_id.as_deref(),
+                    kind: row.financial.kind(),
+                    fingerprint: &row.fingerprint,
+                    source: context.source.as_str(),
+                    ledger_id: &ledger_id,
+                    withholding_tax_reported: withholding_reported(row),
+                }).await?;
                 record_observation(user_id,&tx,&batch_id,row,Some(&event_id),"inserted",None).await?;
             }
             Reconciliation::Review(reason) => record_observation(user_id,&tx,&batch_id,row,None,"review",Some(reason)).await?,

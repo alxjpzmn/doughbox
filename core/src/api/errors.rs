@@ -6,13 +6,13 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorDetails {
     pub in_docker: Option<bool>,
     pub events_present: Option<bool>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorResponse {
     status: u16,                   // HTTP status code
     error: String,                 // Short error identifier

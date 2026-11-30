@@ -191,7 +191,7 @@ fn complete(detail: &PieDetail) -> Result<PieCreateSettings> {
         .clone()
         .ok_or_else(|| anyhow!("Pie name snapshot is missing"))?;
     let dividend_cash_action = match settings.dividend_cash_action.as_deref() {
-        Some("REINVEST") => DividendCashAction::REINVEST,
+        Some("REINVEST") => DividendCashAction::Reinvest,
         Some("TO_ACCOUNT_CASH") => DividendCashAction::ToAccountCash,
         _ => bail!("Pie dividend action snapshot is missing or unsupported"),
     };
@@ -226,7 +226,7 @@ fn public(settings: &PieCreateSettings) -> PieSettings {
         icon: settings.icon.clone(),
         dividend_cash_action: Some(
             match settings.dividend_cash_action {
-                DividendCashAction::REINVEST => "REINVEST",
+                DividendCashAction::Reinvest => "REINVEST",
                 DividendCashAction::ToAccountCash => "TO_ACCOUNT_CASH",
             }
             .into(),
@@ -512,7 +512,7 @@ mod tests {
     fn settings() -> PieCreateSettings {
         PieCreateSettings {
             name: "  Original broker name  ".into(),
-            dividend_cash_action: DividendCashAction::REINVEST,
+            dividend_cash_action: DividendCashAction::Reinvest,
             instrument_shares: shares("0.60", "0.40"),
             icon: Some("Original icon".into()),
             goal: Some("1000.00".into()),

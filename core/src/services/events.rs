@@ -142,7 +142,7 @@ pub async fn get_events(
     events.extend(process_asset_snapshot_rows(asset_snapshot_rows)?);
     events.extend(process_asset_valuation_rows(asset_valuation_rows)?);
 
-    events.sort_by(|event_a, event_b| event_a.date.cmp(&event_b.date));
+    events.sort_by_key(|event| event.date);
 
     Ok(events)
 }

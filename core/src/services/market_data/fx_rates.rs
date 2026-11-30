@@ -163,6 +163,21 @@ async fn fetch_rates(client: &Client, url: &str) -> anyhow::Result<Vec<EcbRate>>
     parse_rates(&body)
 }
 
+pub async fn convert_amount(
+    amount: Decimal,
+    date: &NaiveDate,
+    currency_from: &str,
+    currency_to: &str,
+) -> anyhow::Result<Decimal> {
+    if currency_from == "EUR" && currency_to == "EUR" {
+        return Ok(amount);
+    }
+
+    let fx_rate = get_exchange_rate(currency_from, currency_to, date).await?;
+
+    Ok(amount * fx_rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,19 +291,4 @@ mod tests {
         assert!(result.is_err());
         server.await.unwrap();
     }
-}
-
-pub async fn convert_amount(
-    amount: Decimal,
-    date: &NaiveDate,
-    currency_from: &str,
-    currency_to: &str,
-) -> anyhow::Result<Decimal> {
-    if currency_from == "EUR" && currency_to == "EUR" {
-        return Ok(amount);
-    }
-
-    let fx_rate = get_exchange_rate(currency_from, currency_to, date).await?;
-
-    Ok(amount * fx_rate)
 }

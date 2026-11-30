@@ -23,8 +23,8 @@ pub struct ReviewQuery { pub batch_id: String, pub cursor: Option<i32>, pub limi
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmptyQuery {}
-fn invalid_input() -> Response {
-    ErrorResponse::new(StatusCode::BAD_REQUEST, "TradingSyncInvalidReview", "Invalid sync request fields or pagination.", None).into_response()
+fn invalid_input() -> ErrorResponse {
+    ErrorResponse::new(StatusCode::BAD_REQUEST, "TradingSyncInvalidReview", "Invalid sync request fields or pagination.", None)
 }
 
 fn failure(error: anyhow::Error) -> Response {
@@ -44,7 +44,7 @@ fn internal_failure() -> Response {
     ErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "TradingSyncFailed", "Trading 212 sync request could not be completed.", None).into_response()
 }
 
-fn pagination(input: &ReviewQuery) -> Result<usize, Response> {
+fn pagination(input: &ReviewQuery) -> Result<usize, ErrorResponse> {
     let limit = input.limit.unwrap_or(50);
     if input.batch_id.trim().is_empty() || input.cursor.is_some_and(|cursor| cursor < 0) || !(1..=200).contains(&limit) {
         return Err(invalid_input());
@@ -55,39 +55,39 @@ fn pagination(input: &ReviewQuery) -> Result<usize, Response> {
 #[utoipa::path(get, path = "/api/trading/sync", tag = "trading", responses((status = 200, body = T212SyncStatus), (status = 403, body = ErrorResponse)), security(("browser_session" = [])))]
 pub async fn status(Extension(current): Extension<CurrentUser>, query: Result<Query<EmptyQuery>, QueryRejection>) -> Result<Json<T212SyncStatus>, Response> {
     require_browser(&current).map_err(IntoResponse::into_response)?;
-    query.map_err(|_| invalid_input())?;
+    query.map_err(|_| invalid_input().into_response())?;
     sync::status(&current.id).await.map(Json).map_err(failure)
 }
 #[utoipa::path(put, path = "/api/trading/sync/scheduler", tag = "trading", request_body = SchedulerInput, responses((status = 200, body = T212SyncStatus), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)), security(("browser_session" = [])))]
 pub async fn scheduler(Extension(current): Extension<CurrentUser>, query: Result<Query<EmptyQuery>, QueryRejection>, input: Result<Json<SchedulerInput>, JsonRejection>) -> Result<Json<T212SyncStatus>, Response> {
     require_browser(&current).map_err(IntoResponse::into_response)?;
-    query.map_err(|_| invalid_input())?;
-    let Json(input) = input.map_err(|_| invalid_input())?;
+    query.map_err(|_| invalid_input().into_response())?;
+    let Json(input) = input.map_err(|_| invalid_input().into_response())?;
     sync::save_schedule(&current.id, &input.account_id, &input.connection_generation, input.enabled).await.map(Json).map_err(failure)
 }
 
 #[utoipa::path(post, path = "/api/trading/sync/runs", tag = "trading", request_body = RunInput, responses((status = 202, body = T212SyncRunResponse), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)), security(("browser_session" = [])))]
 pub async fn runs(Extension(current): Extension<CurrentUser>, query: Result<Query<EmptyQuery>, QueryRejection>, input: Result<Json<RunInput>, JsonRejection>) -> Result<(StatusCode, Json<T212SyncRunResponse>), Response> {
     require_browser(&current).map_err(IntoResponse::into_response)?;
-    query.map_err(|_| invalid_input())?;
-    let Json(input) = input.map_err(|_| invalid_input())?;
+    query.map_err(|_| invalid_input().into_response())?;
+    let Json(input) = input.map_err(|_| invalid_input().into_response())?;
     sync::request_run(&current.id, &input.account_id, &input.connection_generation, input.full_history).await.map(|result| (StatusCode::ACCEPTED, Json(result))).map_err(failure)
 }
 
 #[utoipa::path(get, path = "/api/trading/sync/reviews", tag = "trading", params(("batch_id" = String, Query), ("cursor" = Option<i32>, Query, minimum = 0), ("limit" = Option<usize>, Query, minimum = 1, maximum = 200)), responses((status = 200, body = T212ReviewPage), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse)), security(("browser_session" = [])))]
 pub async fn review_list(Extension(current): Extension<CurrentUser>, input: Result<Query<ReviewQuery>, QueryRejection>) -> Result<Json<T212ReviewPage>, Response> {
     require_browser(&current).map_err(IntoResponse::into_response)?;
-    let Query(input) = input.map_err(|_| invalid_input())?;
-    let limit = pagination(&input)?;
+    let Query(input) = input.map_err(|_| invalid_input().into_response())?;
+    let limit = pagination(&input).map_err(IntoResponse::into_response)?;
     reviews::list(&current.id, &input.batch_id, input.cursor, limit).await.map(Json).map_err(failure)
 }
 
 #[utoipa::path(post, path = "/api/trading/sync/reviews", tag = "trading", request_body = T212ReviewRequest, responses((status = 200, body = T212ReviewResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)), security(("browser_session" = [])))]
 pub async fn review_resolve(Extension(current): Extension<CurrentUser>, query: Result<Query<EmptyQuery>, QueryRejection>, input: Result<Json<T212ReviewRequest>, JsonRejection>) -> Result<Json<T212ReviewResponse>, Response> {
     require_browser(&current).map_err(IntoResponse::into_response)?;
-    query.map_err(|_| invalid_input())?;
-    let Json(input) = input.map_err(|_| invalid_input())?;
-    if !(1..=200).contains(&input.decisions.len()) { return Err(invalid_input()); }
+    query.map_err(|_| invalid_input().into_response())?;
+    let Json(input) = input.map_err(|_| invalid_input().into_response())?;
+    if !(1..=200).contains(&input.decisions.len()) { return Err(invalid_input().into_response()); }
     reviews::resolve(&current.id, input.decisions).await.map(Json).map_err(failure)
 }
 
@@ -122,11 +122,11 @@ mod tests {
         assert_eq!(pagination(&query).unwrap(), 50);
         for limit in [0, 201, usize::MAX] {
             query.limit = Some(limit);
-            assert_eq!(pagination(&query).unwrap_err().status(), StatusCode::BAD_REQUEST);
+            assert_eq!(pagination(&query).unwrap_err().into_response().status(), StatusCode::BAD_REQUEST);
         }
         query.limit = Some(200);
         query.cursor = Some(-1);
-        assert_eq!(pagination(&query).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(pagination(&query).unwrap_err().into_response().status(), StatusCode::BAD_REQUEST);
         assert!(serde_json::from_str::<SchedulerInput>(r#"{"account_id":"a","connection_generation":"g","enabled":true,"user_id":"other"}"#).is_err());
         assert!(serde_json::from_str::<SchedulerInput>(r#"{"account_id":"a","enabled":true}"#).is_err());
         assert!(serde_json::from_str::<RunInput>(r#"{"connection_generation":"g"}"#).is_err());

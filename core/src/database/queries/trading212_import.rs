@@ -163,8 +163,9 @@ pub async fn finish_batch(
             } else {
                 let to: Option<chrono::DateTime<chrono::Utc>> = batch.get("report_to");
                 let from: Option<chrono::DateTime<chrono::Utc>> = batch.get("report_from");
-                if to == run.get("report_to") && from == run.get("report_from") && to.is_some() {
-                    let to = to.expect("checked report interval");
+                if let Some(to) = to.filter(|&to| {
+                    Some(to) == run.get("report_to") && from == run.get("report_from")
+                }) {
                     let complete = to >= run.get::<_, chrono::DateTime<chrono::Utc>>("range_to");
                     let account_id: String = run.get("account_id");
                     tx.execute(
