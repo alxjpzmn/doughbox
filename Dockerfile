@@ -1,8 +1,13 @@
 FROM node:22-alpine AS frontend
 WORKDIR /app
-COPY web /app/web
 RUN npm install -g pnpm@10
-RUN cd /app/web && pnpm i && pnpm run build:docker
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY web/package.json ./web/
+COPY design-system/package.json ./design-system/
+RUN pnpm --filter @doughbox/web... install --frozen-lockfile
+COPY web ./web
+COPY design-system/src ./design-system/src
+RUN pnpm web build:docker
 
 FROM rust:1.97-bookworm AS backend
 WORKDIR /app

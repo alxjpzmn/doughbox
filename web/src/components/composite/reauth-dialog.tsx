@@ -3,10 +3,7 @@ import { useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
 import { CodeType, type ReauthRequest } from '@/types/core';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button, Field, InlineAlert, Overlay, TextInput } from '@doughbox/design-system';
 
 const schema = yup.object({
   password: yup.string().required('Enter your current password.'),
@@ -46,15 +43,16 @@ export function ReauthenticationDialog({ open, onOpenChange, onSubmit }: {
       }
     } finally { submitting.current = false; }
   };
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent><DialogHeader><DialogTitle>Verify it’s you</DialogTitle><DialogDescription>Confirm your password and second factor for five minutes of sensitive account access. After verification, retry your original action explicitly; it will not run automatically.</DialogDescription></DialogHeader>
-      <form onSubmit={handleSubmit(submit)} className="space-y-4">
-        <div className="space-y-2"><Label htmlFor="reauth-password">Current password</Label><Input id="reauth-password" type="password" autoComplete="current-password" {...register('password')} aria-invalid={!!errors.password} disabled={isSubmitting} />{errors.password && <p role="alert" className="text-sm text-destructive-foreground">{errors.password.message}</p>}</div>
-        <div className="space-y-2"><Label htmlFor="reauth-code">{codeType === CodeType.Totp ? 'Six-digit authenticator code' : 'Unused recovery code'}</Label><Input id="reauth-code" type="text" inputMode={codeType === CodeType.Totp ? 'numeric' : 'text'} autoComplete="one-time-code" {...register('code')} aria-invalid={!!errors.code} disabled={isSubmitting} />{errors.code && <p role="alert" className="text-sm text-destructive-foreground">{errors.code.message}</p>}</div>
-        <Button type="button" variant="link" className="h-auto p-0" disabled={isSubmitting} onClick={() => { setCodeType(codeType === CodeType.Totp ? CodeType.Recovery : CodeType.Totp); reset({ password: '', code: '' }); setError(''); }}>{codeType === CodeType.Totp ? 'Use a recovery code' : 'Use an authenticator code'}</Button>
-        {error && <p role="alert" className="text-sm text-destructive-foreground">{error}</p>}
-        <Button type="submit" disabled={isSubmitting} className="w-full">{isSubmitting ? 'Verifying…' : 'Verify identity'}</Button>
-      </form>
-    </DialogContent>
-  </Dialog>;
+  const form = useRef<HTMLFormElement>(null);
+  return <Overlay open={open} onOpenChange={onOpenChange} initialFocus={() => form.current?.querySelector<HTMLInputElement>('#reauth-password') ?? null}
+    title="Verify it’s you"
+    description="Confirm your password and second factor for five minutes of sensitive account access. After verification, retry your original action explicitly; it will not run automatically.">
+    <form ref={form} onSubmit={handleSubmit(submit)} className="space-y-4">
+      <Field id="reauth-password" label="Current password" error={errors.password?.message}><TextInput type="password" autoComplete="current-password" {...register('password')} disabled={isSubmitting} /></Field>
+      <Field id="reauth-code" label={codeType === CodeType.Totp ? 'Six-digit authenticator code' : 'Unused recovery code'} error={errors.code?.message}><TextInput type="text" inputMode={codeType === CodeType.Totp ? 'numeric' : 'text'} autoComplete="one-time-code" {...register('code')} disabled={isSubmitting} /></Field>
+      <Button type="button" tone="secondary" variant="plain" disabled={isSubmitting} onClick={() => { setCodeType(codeType === CodeType.Totp ? CodeType.Recovery : CodeType.Totp); reset({ password: '', code: '' }); setError(''); }}>{codeType === CodeType.Totp ? 'Use a recovery code' : 'Use an authenticator code'}</Button>
+      {error && <InlineAlert title="Request not completed" tone="danger" live="assertive">{error}</InlineAlert>}
+      <Button type="submit" disabled={isSubmitting} className="w-full">{isSubmitting ? 'Verifying…' : 'Verify identity'}</Button>
+    </form>
+  </Overlay>;
 }

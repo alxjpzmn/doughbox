@@ -538,7 +538,17 @@ You need Rust 1.97.1 (see `rust-toolchain.toml`), pnpm 10, Node 22.12+, typeshar
 
 [Agentation](https://www.agentation.com/install) is available in the web app during local development. Open the floating toolbar to annotate UI elements and copy feedback into your coding agent. It runs locally without an MCP server or external endpoint and is excluded from production builds.
 
-UI icons use [Phosphor](https://phosphoricons.com/) through `@phosphor-icons/react`, including shared controls. Use canonical `*Icon` exports with the default regular weight and Tailwind `text-*` colors (`currentColor`), not `stroke-*` colors. `web/components.json` selects Phosphor for generated components.
+The web UI consumes `@doughbox/design-system` directly. Use `pnpm storybook` and **Start → Library map** to find the shared component for a new surface. Use Tailwind for app layout and the design system's semantic tokens for app-specific styling. UI icons use the canonical `*Icon` exports from [Phosphor](https://phosphoricons.com/). Storybook's proposed routes are not production routes.
+
+Some workflows compose shared primitives instead of using a single design-system component:
+
+| Surface | Why it stays app-specific |
+| --- | --- |
+| Account access and administration | The server owns resumable sign-in challenges, expiring enrollment, the five-minute reauthentication window, recovery-code downloads, and guarded invitation and role changes. The standalone design-system flows do not cover all of these transitions. |
+| Holdings and allocation | Manual holdings have asset-specific ledger forms and may not have the unit-price evidence `HoldingPosition` requires. The allocation list retains per-holding lookup links that `HoldingsRankChart` cannot render. |
+| Timeline and taxation | The timeline API does not supply grouped receipt totals. Taxation needs independently unset date bounds, annual filing and reconciliation groups, and cost records whose identifiers are not always ISINs. |
+| Trading and imports | Full review components cannot represent live broker statuses, demo execution, Pie readback, or account- and version-bound bulk decisions. Statement staging also stays available when a stale queue pauses submission; `FileUploader` only has a single disabled state. |
+| Jobs and schedules | The shared calculation status fits saved reports. Broker and feed imports have distinct queued, retry, and review states. Production schedules vary between fixed daily, frequency-only, UTC-time-only, and minute intervals with worker and exchange controls. |
 
 Frontend tooling uses platform-specific optional dependencies. The workspace retains macOS and Linux bindings for ARM64 and x64 so installing inside Linux does not prune macOS bindings from a shared checkout. If Vite reports a missing Rolldown native binding, run these commands in a **shell**, not a Python cell:
 

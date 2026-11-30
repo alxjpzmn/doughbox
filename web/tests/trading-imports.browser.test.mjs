@@ -82,9 +82,10 @@ test('scheduler and rescan are bound to the displayed account and generation', a
   await page.getByText(/Daily sync enabled/).waitFor();
   await page.getByRole('button', { name: 'Manage scheduler' }).click();
   await page.getByRole('button', { name: 'Rescan all history' }).click();
-  // Revalidation happens while *both* a schedule edit and a rescan confirmation are open.
+  // Run the polling timers in order; fastForward coalesces recursive timeouts.
+  // Both the schedule edit and rescan confirmation are open during revalidation.
   status.current_account_id = 'practice'; status.connection_generation = 'g2';
-  await page.clock.fastForward(61_000);
+  await page.clock.runFor(61_000);
   await page.getByText('Demo account', { exact: false }).filter({ hasText: '456' }).first().waitFor();
   assert.equal(await page.getByRole('button', { name: 'Save schedule' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Confirm rescan' }).count(), 0);
@@ -120,13 +121,13 @@ test('unchanged batch choices survive a poll; changed recorded evidence requires
   await first.getByText('GBP').waitFor();
   await first.getByRole('checkbox').check();
   added = true;
-  await page.clock.fastForward(61_000);
+  await page.clock.runFor(61_000);
   await page.getByText('Extra statement · interest').waitFor();
   assert.match(await select.innerText(), /Live · 123/);
   assert.equal(await first.getByRole('checkbox').isChecked(), true);
   candidate.evidence_version = 'new'; candidate.native_source = 'ledger_reconstruction'; candidate.native = { fee_currency: 'EUR' };
   status.ledger_effects = '1';
-  await page.clock.fastForward(61_000);
+  await page.clock.runFor(61_000);
   await first.getByRole('checkbox').waitFor({ state: 'detached' });
   await first.getByRole('radio').check();
   await first.getByText(/Reconstructed from ledger/).waitFor();
@@ -153,7 +154,7 @@ test('remote manual review updates an open timeline and an open linked asset wit
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await page.getByText('review.csv').waitFor();
   job.inserted_count = 1; job.review_count = 0;
-  await page.clock.fastForward(61_000);
+  await page.clock.runFor(61_000);
   await page.getByText('Separate reviewed payment').waitFor();
   await page.getByRole('tab', { name: 'Holdings', exact: true }).click();
   await page.getByRole('tab', { name: 'Manual', exact: true }).click();
@@ -163,6 +164,6 @@ test('remote manual review updates an open timeline and an open linked asset wit
   // A different completed/CLI batch is outside both the run list and the newest 100 upload jobs.
   // Only an owner-wide change to the durable inserted/matched counts is visible on this poll.
   tax = '1.75'; status.ledger_effects = '2';
-  await page.clock.fastForward(61_000);
+  await page.clock.runFor(61_000);
   await history.getByText(/WHT .*1\.75/).waitFor();
 });

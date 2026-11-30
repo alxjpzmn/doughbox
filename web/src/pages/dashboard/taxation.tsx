@@ -1,26 +1,18 @@
+import {
+  Amount, Button, Card, DataTable, DatePicker, Field, Heading, IconButton, InlineAlert,
+  Overlay, Percentage, Skeleton, StatusBadge, Switch, Tabs, TaxTransactionDetail,
+  type Column, type TaxTransaction,
+} from "@doughbox/design-system";
+import { ArrowDownIcon, ArrowUpIcon, DownloadSimpleIcon, XIcon } from "@phosphor-icons/react";
+import { format, parseISO } from "date-fns";
+import { useEffect, useMemo, useRef, useState } from "react";
 import useSwr from "swr";
-import { useEffect, useRef, useState, useMemo } from "react";
-import { format } from "date-fns";
-import { AnnualTaxableAmounts, SecWac, TaxationReport, TransactionTaxImpact, EventType } from "@/types/core";
 import EmptyState, { EmptyStateVariants } from "@/components/composite/empty-state";
 import { CalculationRefresh } from "@/components/composite/calculation-refresh";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Disclaimer } from "@/components/composite/disclaimer";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
-import { Calendar } from "@/components/ui/calendar";
-import { CalendarIcon, XIcon, DownloadSimpleIcon, ArrowDownIcon, ArrowUpIcon, ArrowsDownUpIcon } from "@phosphor-icons/react";
+import { EventType, type AnnualTaxableAmounts, type SecWac, type TaxationReport, type TransactionTaxImpact } from "@/types/core";
 import { BASE_URL, apiFetch, fetcher, getPrivateRequestEpoch, isCurrentPrivateRequestEpoch, type HttpError } from "@/lib/http";
-import { formatCurrency, colorMetric } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 
 const labelMap: Record<keyof AnnualTaxableAmounts, string> = {
   cash_interest: "Cash Interest",
@@ -50,13 +42,37 @@ const formFields: { key: keyof AnnualTaxableAmounts; kz: string }[] = [
   { key: "withheld_tax_dividends", kz: "KZ 984/998" },
 ];
 
-const infoFields: { key: keyof AnnualTaxableAmounts; kz: string }[] = [
-  { key: "net_capital_gains", kz: "" },
-  { key: "withheld_tax_capital_gains", kz: "" },
-  { key: "withheld_tax_interest", kz: "" },
-  { key: "tax_optimization_adjustment", kz: "" },
-  { key: "tax_owed_dividends", kz: "" },
-  { key: "tax_owed_dividend_equivalents", kz: "" },
+const reconciliationKeys: readonly (keyof AnnualTaxableAmounts)[] = [
+  "net_capital_gains",
+  "withheld_tax_capital_gains",
+  "withheld_tax_interest",
+  "tax_optimization_adjustment",
+  "tax_owed_dividends",
+  "tax_owed_dividend_equivalents",
+];
+
+type AnnualTaxRow = { key: keyof AnnualTaxableAmounts; kz?: string; amount?: string };
+const annualItem: Column<AnnualTaxRow> = { key: "item", label: "Item", rowHeader: true, value: row => labelMap[row.key] };
+const annualAmount: Column<AnnualTaxRow> = {
+  key: "amount",
+  label: "Amount",
+  numeric: true,
+  value: row => row.amount == null ? "Unavailable" : <Amount value={formatCurrency(row.amount)} />,
+};
+const formColumns: readonly Column<AnnualTaxRow>[] = [
+  annualItem,
+  { key: "kz", label: "KZ", value: row => <span className="font-mono text-xs ds-muted">{row.kz}</span> },
+  annualAmount,
+];
+const reconciliationColumns = [annualItem, annualAmount];
+const wacColumns: readonly Column<[string, SecWac]>[] = [
+  {
+    key: "name", label: "Name", rowHeader: true,
+    value: ([, value]) => <>{value.name} <span className="ds-muted text-xs">{value.identifier}</span></>,
+  },
+  { key: "units", label: "Units", numeric: true, value: ([, value]) => <Amount value={value.units} /> },
+  { key: "wac", label: "WAC (EUR)", numeric: true, value: ([, value]) => <Amount value={formatCurrency(value.average_cost)} title={`${value.average_cost} EUR`} /> },
+  { key: "broker", label: "Brokerage portfolio", value: ([, value]) => value.broker },
 ];
 
 type SortColumn =
@@ -100,19 +116,21 @@ const TaxationCacheError = ({ error }: { error: HttpError }) => {
   const inDocker = !!details && "in_docker" in details && details.in_docker === true;
   return (
     <div className="mb-6 space-y-3">
-      <p role="alert" className="text-sm text-muted-foreground">
-        {error.status === 404 ? "No saved taxation results exist for this exact date range." : "Saved taxation results could not be loaded for this date range."}
-        {" "}Press Recalculate taxation above to save the selected range, then view its summary, transactions and detailed export. Changing dates never calculates automatically.
-      </p>
+      <InlineAlert
+        title={error.status === 404 ? "No saved taxation results exist for this exact date range." : "Saved taxation results could not be loaded for this date range."}
+        tone={error.status === 404 ? "info" : "danger"}
+        live="assertive"
+      >
+        Press Recalculate taxation above to save the selected range, then view its summary, transactions and detailed export. Changing dates never calculates automatically.
+      </InlineAlert>
       {eventsAbsent && <EmptyState variant={EmptyStateVariants.WithCliInstructionImport} docker={inDocker} />}
     </div>
   );
 };
 
 const Taxation = () => {
-  const [fromDate, setFromDate] = useState<Date | undefined>(undefined);
-  const [untilDate, setUntilDate] = useState<Date | undefined>(undefined);
-  const [activeTab, setActiveTab] = useState<"summary" | "transactions">("summary");
+  const [fromDate, setFromDate] = useState("");
+  const [untilDate, setUntilDate] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<{ query: string; message: string } | null>(null);
   const mounted = useRef(false);
@@ -122,8 +140,8 @@ const Taxation = () => {
   }, []);
 
   const queryParams = new URLSearchParams();
-  if (fromDate) queryParams.set("from_date", format(fromDate, "yyyy-LL-dd"));
-  if (untilDate) queryParams.set("until_date", format(untilDate, "yyyy-LL-dd"));
+  if (fromDate) queryParams.set("from_date", fromDate);
+  if (untilDate) queryParams.set("until_date", untilDate);
   const queryString = queryParams.toString();
 
   const summaryUrl = queryString ? `${BASE_URL}/taxation?${queryString}` : `${BASE_URL}/taxation`;
@@ -140,7 +158,7 @@ const Taxation = () => {
     setDownloadError(null);
   }, [queryString, data?.created_at]);
 
-  const isFiltered = fromDate !== undefined || untilDate !== undefined;
+  const isFiltered = !!(fromDate || untilDate);
 
   const downloadDetailed = async () => {
     const epoch = getPrivateRequestEpoch();
@@ -154,7 +172,7 @@ const Taxation = () => {
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = downloadUrl;
-      a.download = `taxation_detailed${fromDate ? `_from_${format(fromDate, "yyyy-LL-dd")}` : ""}${untilDate ? `_until_${format(untilDate, "yyyy-LL-dd")}` : ""}.json`;
+      a.download = `taxation_detailed${fromDate ? `_from_${fromDate}` : ""}${untilDate ? `_until_${untilDate}` : ""}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -175,86 +193,32 @@ const Taxation = () => {
 
   return (
     <div>
-      <Card className="w-full flex flex-col justify-start mb-6">
-        <CardHeader>
-          <CardTitle>Date Range</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">From</span>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant={"outline"}
-                    className={cn(
-                      "w-52 justify-start text-left font-normal",
-                      !fromDate && "text-muted-foreground",
-                    )}
-                  >
-                    <CalendarIcon />
-                    {fromDate ? format(fromDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={fromDate}
-                    // @ts-ignore
-                    onSelect={setFromDate}
-                  />
-                </PopoverContent>
-              </Popover>
-              {fromDate && (
-                <Button variant="ghost" size="icon" onClick={() => setFromDate(undefined)}>
-                  <XIcon className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Until</span>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant={"outline"}
-                    className={cn(
-                      "w-52 justify-start text-left font-normal",
-                      !untilDate && "text-muted-foreground",
-                    )}
-                  >
-                    <CalendarIcon />
-                    {untilDate ? format(untilDate, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={untilDate}
-                    // @ts-ignore
-                    onSelect={setUntilDate}
-                  />
-                </PopoverContent>
-              </Popover>
-              {untilDate && (
-                <Button variant="ghost" size="icon" onClick={() => setUntilDate(undefined)}>
-                  <XIcon className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-
-            {isFiltered && (
-              <Button variant="outline" size="sm" onClick={() => { setFromDate(undefined); setUntilDate(undefined); }}>
-                Clear
-              </Button>
-            )}
-            <Button variant="outline" size="sm" disabled={downloading} onClick={() => void downloadDetailed()}>
-              <DownloadSimpleIcon className="h-4 w-4 mr-1" />
-              Export Detailed
-            </Button>
+      <Card className="mb-6 space-y-3">
+        <Heading>Date Range</Heading>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex min-w-0 items-end">
+            <Field label="From">
+              <DatePicker value={fromDate} onValueChange={setFromDate} calendarLabel="Choose from date" />
+            </Field>
+            {fromDate && <IconButton icon={<XIcon />} label="Clear from date" onClick={() => setFromDate("")} />}
           </div>
-          {downloadError?.query === queryString && <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">{downloadError.message}</p>}
-        </CardContent>
+          <div className="flex min-w-0 items-end">
+            <Field label="Until">
+              <DatePicker value={untilDate} onValueChange={setUntilDate} calendarLabel="Choose until date" />
+            </Field>
+            {untilDate && <IconButton icon={<XIcon />} label="Clear until date" onClick={() => setUntilDate("")} />}
+          </div>
+          {isFiltered && (
+            <Button variant="outline" tone="secondary" onClick={() => { setFromDate(""); setUntilDate(""); }}>
+              Clear
+            </Button>
+          )}
+          <Button variant="outline" tone="secondary" busy={downloading} busyLabel="Exporting…" aria-label="Export Detailed"
+            startIcon={<DownloadSimpleIcon size={16} />} onClick={() => void downloadDetailed()}>
+            Export Detailed
+          </Button>
+        </div>
+        {downloadError?.query === queryString && <InlineAlert title={downloadError.message} tone="danger" live="assertive" />}
       </Card>
       <CalculationRefresh
         source="taxation"
@@ -262,238 +226,204 @@ const Taxation = () => {
         untilDate={queryParams.get("until_date") ?? undefined}
       />
       {!!data?.limitations?.length && (
-        <Card className="mb-6 border-amber-500/40" role="alert">
-          <CardHeader>
-            <CardTitle>Tax calculation limitations</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="list-disc space-y-2 pl-5 text-sm text-muted-foreground">
+        <div className="mb-6">
+          <InlineAlert title="Tax calculation limitations" tone="warning" live="assertive">
+            <ul className="list-disc space-y-2 pl-5">
               {data.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
             </ul>
-          </CardContent>
-        </Card>
+          </InlineAlert>
+        </div>
       )}
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "summary" | "transactions")} className="max-md:pb-28">
-        <TabsList dock className="mb-6 h-auto sm:w-fit">
-          <TabsTrigger value="summary" className="min-h-11">Summary</TabsTrigger>
-          <TabsTrigger value="transactions" className="min-h-11">Transactions</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="summary">
-          {error && <TaxationCacheError error={error} />}
-          {isLoading ? (
-            <div className="grid grid-cols-1 gap-4">
-              <Skeleton className="h-6 w-1/4 mb-4" />
-
-              {Array.from({ length: 3 }).map((_, index) => (
-                <Card key={index}>
-                  <CardHeader>
+      <Tabs label="Taxation" items={[
+        {
+          id: "summary",
+          label: "Summary",
+          content: <>
+            {error && <TaxationCacheError error={error} />}
+            {isLoading ? (
+              <div role="status" aria-label="Loading tax summary" className="space-y-4">
+                {[4, 6, 3].map((rows) => (
+                  <Card key={rows} className="space-y-3">
                     <Skeleton className="h-6 w-1/4" />
-                  </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                          <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {Array.from({ length: 5 }).map((_, idx) => (
-                          <TableRow key={idx}>
-                            <TableCell><Skeleton className="h-6 w-48" /></TableCell>
-                            <TableCell><Skeleton className="h-6 w-24" /></TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </CardContent>
+                    {Array.from({ length: rows }, (_, index) => <Skeleton key={index} className="h-5" />)}
+                  </Card>
+                ))}
+              </div>
+            ) : data ? (
+              <div className="space-y-4">
+                {isFiltered && <FilterPeriod label="Showing realized gains" fromDate={fromDate} untilDate={untilDate} />}
+                {Object.entries((data.taxable_amounts ?? {}) as Record<string, AnnualTaxableAmounts>).map(([year, amounts]) => (
+                  <Card key={year} className="space-y-3">
+                    <Heading>{year}</Heading>
+                    <DataTable label={`Tax items for ${year}`} columns={formColumns} rowKey={row => row.key}
+                      rows={formFields.map(({ key, kz }) => ({ key, kz, amount: amounts[key] }))} />
+                    <Heading level={3}>Reconciliation</Heading>
+                    <DataTable label={`Reconciliation for ${year}`} columns={reconciliationColumns} rowKey={row => row.key}
+                      rows={reconciliationKeys.map(key => ({ key, amount: amounts[key] }))} />
+                  </Card>
+                ))}
+                <Card className="space-y-3">
+                  <Heading>Instrument WAC by brokerage portfolio</Heading>
+                  <DataTable label="Instrument WAC by brokerage portfolio" columns={wacColumns} rowKey={([key]) => key}
+                    rows={Object.entries((data.securities_wacs ?? {}) as Record<string, SecWac>)} />
                 </Card>
-              ))}
-
-              <Card>
-                <CardHeader>
-                  <Skeleton className="h-6 w-1/4" />
-                </CardHeader>
-                <CardContent>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                        <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                        <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                        <TableHead><Skeleton className="h-6 w-24" /></TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {Array.from({ length: 3 }).map((_, idx) => (
-                        <TableRow key={idx}>
-                          <TableCell><Skeleton className="h-6 w-48" /></TableCell>
-                          <TableCell><Skeleton className="h-6 w-24" /></TableCell>
-                          <TableCell><Skeleton className="h-6 w-24" /></TableCell>
-                          <TableCell><Skeleton className="h-6 w-24" /></TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
-            </div>
-          ) : data ? (
-            <div>
-              {isFiltered && (
-                <p className="text-sm text-muted-foreground mb-4">
-                  Showing realized gains
-                  {fromDate && <> from {format(fromDate, "PPP")}</>}
-                  {untilDate && <> until {format(untilDate, "PPP")}</>}
-                </p>
-              )}
-
-              {data?.taxable_amounts && Object.entries(data.taxable_amounts).map(([year, amounts]) => (
-                <Card key={year} className="mb-4">
-                  <CardHeader>
-                    <CardTitle>{year}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Item</TableHead>
-                          <TableHead>KZ</TableHead>
-                          <TableHead className="text-right">Amount</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {formFields.map(({ key, kz }) => (
-                          <TableRow key={key}>
-                            <TableCell>{labelMap[key]}</TableCell>
-                            <TableCell className="font-mono text-xs text-muted-foreground">{kz}</TableCell>
-                            <TableCell className="text-right">{(amounts as AnnualTaxableAmounts)[key] == null ? "Unavailable" : formatCurrency(Number((amounts as AnnualTaxableAmounts)[key]))}</TableCell>
-                          </TableRow>
-                        ))}
-                        <TableRow className="border-t-2">
-                          <TableCell colSpan={3} className="text-xs uppercase tracking-wide text-muted-foreground font-medium pt-3 pb-1">Reconciliation</TableCell>
-                        </TableRow>
-                        {infoFields.map(({ key }) => (
-                          <TableRow key={key} className="text-muted-foreground">
-                            <TableCell className="text-sm">{labelMap[key]}</TableCell>
-                            <TableCell></TableCell>
-                            <TableCell className="text-right text-sm">{formatCurrency(parseFloat((amounts as AnnualTaxableAmounts)[key] as string))}</TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </CardContent>
+                <Card className="space-y-3">
+                  <Heading>Currency WAC</Heading>
+                  <p className="ds-muted text-sm">Unavailable: broker statements do not provide a complete foreign-currency cash acquisition and disposal ledger. Security FX movement remains part of EUR security gains.</p>
                 </Card>
-              ))}
-
-              <Card className="mb-4">
-                <CardHeader>
-                  <CardTitle>Instrument WAC by brokerage portfolio</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Units</TableHead>
-                        <TableHead>WAC (EUR)</TableHead>
-                        <TableHead>Brokerage portfolio</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {Object.entries((data.securities_wacs ?? []) as SecWac[]).map(([key, value]) => (
-                        <TableRow key={key}>
-                          <TableCell className="truncate overflow-hidden whitespace-nowrap max-w-48">
-                            {value.name} <span className="text-xs text-muted-foreground">{value.identifier}</span>
-                          </TableCell>
-                          <TableCell>{value.units}</TableCell>
-                          <TableCell>{formatCurrency(parseFloat(value.average_cost))}</TableCell>
-                          <TableCell>{value.broker}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Currency WAC</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">Unavailable: broker statements do not provide a complete foreign-currency cash acquisition and disposal ledger. Security FX movement remains part of EUR security gains.</p>
-                </CardContent>
-              </Card>
-              <Disclaimer />
-            </div>
-          ) : null}
-        </TabsContent>
-
-        <TabsContent value="transactions">
-          <TransactionTaxView
-            data={txData}
-            error={txError}
-            isLoading={txIsLoading}
-            isFiltered={isFiltered}
-            fromDate={fromDate}
-            untilDate={untilDate}
-          />
-        </TabsContent>
-      </Tabs>
+                <Disclaimer />
+              </div>
+            ) : null}
+          </>,
+        },
+        {
+          id: "transactions",
+          label: "Transactions",
+          content: <TransactionTaxView data={txData} error={txError} isLoading={txIsLoading} fromDate={fromDate} untilDate={untilDate} />,
+        },
+      ]} />
     </div>
   );
 };
 
-interface TransactionTaxViewProps {
-  data?: TransactionTaxImpact[];
-  error?: any;
-  isLoading: boolean;
-  isFiltered: boolean;
-  fromDate?: Date;
-  untilDate?: Date;
+function FilterPeriod({ label, fromDate, untilDate }: { label: string; fromDate: string; untilDate: string }) {
+  return <p className="ds-muted text-sm">
+    {label}
+    {fromDate && <> from {format(parseISO(fromDate), "PPP")}</>}
+    {untilDate && <> until {format(parseISO(untilDate), "PPP")}</>}
+  </p>;
 }
 
-const SortableHead = ({
-  column,
-  label,
-  sortBy,
-  sortDir,
-  onSort,
-  align = "left",
-}: {
-  column: SortColumn;
-  label: string;
-  sortBy: SortColumn;
-  sortDir: SortDirection;
-  onSort: (c: SortColumn) => void;
-  align?: "left" | "right";
-}) => {
-  const active = sortBy === column;
-  return (
-    <TableHead className={cn(align === "right" && "text-right")}>
-      <button
-        type="button"
-        onClick={() => onSort(column)}
-        className={cn(
-          "inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors",
-          align === "right" && "flex-row-reverse",
-          active && "text-foreground font-medium",
-        )}
-      >
-        {label}
-        {active ? (
-          sortDir === "asc" ? <ArrowUpIcon className="h-3 w-3" /> : <ArrowDownIcon className="h-3 w-3" />
-        ) : (
-          <ArrowsDownUpIcon className="h-3 w-3 opacity-40" />
-        )}
-      </button>
-    </TableHead>
-  );
-};
+type TaxRow = { id: string; item: TransactionTaxImpact };
 
-const TransactionTaxView = ({ data, error, isLoading, isFiltered, fromDate, untilDate }: TransactionTaxViewProps) => {
+function TransactionEvidence({ id, item, title }: TaxRow & { title: string }) {
+  const transaction: TaxTransaction = {
+    id,
+    title,
+    date: item.date instanceof Date ? item.date.toISOString() : item.date,
+    broker: item.broker,
+    classification: item.impact_type,
+    recorded: [
+      { label: "Event type", value: eventTypeLabels[item.event_type] },
+      { label: "Identifier", value: item.identifier ?? null },
+      { label: "Direction", value: item.direction ?? null },
+      { label: "Units", value: item.units },
+      { label: "Unit price", value: `${item.price_unit} ${item.currency}` },
+      { label: "Total", value: `${item.total} ${item.total_currency}` },
+      { label: "Recorded withholding", value: item.recorded_withholding_tax == null ? null : `${item.recorded_withholding_tax} EUR` },
+    ],
+    estimates: [
+      ...(item.is_tax_relevant ? [
+        { label: "Taxable", value: `${item.taxable_amount} EUR` },
+        { label: "Estimated credit", value: `${item.withheld_tax} EUR` },
+        { label: "Tax left", value: `${item.tax_liability} EUR` },
+        { label: "Rate", value: `${item.tax_rate_percent}%` },
+      ] : []),
+      { label: "Source country", value: item.source_country ?? null },
+      { label: "Treaty rate (DTT)", value: item.dtt_rate_percent != null ? `${item.dtt_rate_percent}%` : item.source_country ? "No DTT (fallback)" : null },
+      { label: "Notes", value: item.notes || null },
+    ],
+    source: null,
+  };
+
+  return <TaxTransactionDetail transaction={transaction} />;
+}
+
+const transactionColumns: readonly Column<TaxRow>[] = [
+  { key: "date", label: "Date", sortable: true, value: ({ item }) => format(new Date(item.date), "yyyy-LL-dd") },
+  {
+    key: "event_type", label: "Type", sortable: true,
+    value: ({ item }) => <span className="inline-flex items-center gap-1">
+      {item.direction === "Buy" && <ArrowUpIcon className="ds-muted h-3 w-3" aria-hidden="true" />}
+      {item.direction === "Sell" && <ArrowDownIcon className="ds-muted h-3 w-3" aria-hidden="true" />}
+      {eventTypeLabels[item.event_type]}
+    </span>,
+  },
+  { key: "broker", label: "Broker", sortable: true, value: ({ item }) => item.broker },
+  { key: "identifier", label: "Identifier", sortable: true, rowHeader: true, value: ({ item }) => item.name || item.identifier || "-" },
+  { key: "direction", label: "Dir.", sortable: true, value: ({ item }) => item.direction || "-" },
+  { key: "units", label: "Units", sortable: true, numeric: true, value: ({ item }) => <Amount value={parseFloat(item.units).toFixed(2)} /> },
+  {
+    key: "price_unit", label: "Price", sortable: true, numeric: true,
+    value: ({ item }) => <Amount value={formatCurrency(item.price_unit, item.currency)} />,
+  },
+  {
+    key: "total", label: "Total", sortable: true, numeric: true,
+    value: ({ item }) => <Amount value={formatCurrency(item.total, item.total_currency)} />,
+  },
+  {
+    key: "impact_type", label: "Impact", sortable: true,
+    value: ({ item }) => {
+      const taxable = parseFloat(item.taxable_amount);
+      return <StatusBadge size="compact" tone={taxable > 0 ? "success" : taxable < 0 ? "danger" : "neutral"}>
+        {item.impact_type}
+      </StatusBadge>;
+    },
+  },
+  {
+    key: "source_country", label: "Src", sortable: true,
+    value: ({ item }) => item.source_country ? (
+      <span title={item.dtt_rate_percent != null ? `DTT: ${item.dtt_rate_percent}%` : "No DTT (fallback)"}>
+        <StatusBadge size="compact">{item.source_country}</StatusBadge>
+      </span>
+    ) : <span className="ds-muted">—</span>,
+  },
+  {
+    key: "taxable_amount", label: "Taxable", sortable: true, numeric: true,
+    value: ({ item }) => {
+      const taxable = parseFloat(item.taxable_amount);
+      return taxable === 0 ? "-" : <Amount value={formatCurrency(item.taxable_amount)}
+        className={taxable > 0 ? "text-[var(--ds-text-success)]" : "text-[var(--ds-text-danger)]"} />;
+    },
+  },
+  {
+    key: "withheld_tax", label: "Est. credit", sortable: true, numeric: true,
+    value: ({ item }) => {
+      const withheldTax = parseFloat(item.withheld_tax);
+      const recorded = item.recorded_withholding_tax;
+      return <span className="ds-muted" title={recorded == null ? "Recorded withholding unavailable" : `Recorded withholding: ${formatCurrency(recorded)}`}>
+        {withheldTax > 0 ? <Amount value={formatCurrency(item.withheld_tax)} /> : "-"}
+      </span>;
+    },
+  },
+  {
+    key: "tax_liability", label: "Tax left", sortable: true, numeric: true,
+    value: ({ item }) => {
+      const taxLiability = parseFloat(item.tax_liability);
+      return taxLiability > 0 ? <Amount value={formatCurrency(item.tax_liability)} /> : "-";
+    },
+  },
+  {
+    key: "tax_rate_percent", label: "Rate", sortable: true, numeric: true,
+    value: ({ item }) => parseFloat(item.tax_rate_percent) > 0 ? <Percentage value={`${item.tax_rate_percent}%`} /> : "-",
+  },
+  {
+    key: "notes", label: "Notes",
+    value: ({ item }) => <span className="block truncate ds-muted" title={item.notes}>{item.notes}</span>,
+  },
+  {
+    key: "evidence", label: "Evidence",
+    value: row => {
+      const { item } = row;
+      const title = item.name || item.identifier || eventTypeLabels[item.event_type];
+      return <Overlay title="Transaction evidence" description="Recorded values and calculation details from the saved report."
+        trigger={<Button variant="plain" size="sm" aria-label={`View tax evidence for ${title}`}>View evidence</Button>}>
+        <TransactionEvidence {...row} title={title} />
+      </Overlay>;
+    },
+  },
+];
+
+interface TransactionTaxViewProps {
+  data?: TransactionTaxImpact[];
+  error?: HttpError;
+  isLoading: boolean;
+  fromDate: string;
+  untilDate: string;
+}
+
+const TransactionTaxView = ({ data, error, isLoading, fromDate, untilDate }: TransactionTaxViewProps) => {
   const [sortBy, setSortBy] = useState<SortColumn>("date");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
   const [taxRelevantOnly, setTaxRelevantOnly] = useState(true);
@@ -510,38 +440,31 @@ const TransactionTaxView = ({ data, error, isLoading, isFiltered, fromDate, unti
   const filteredAndSorted = useMemo(() => {
     if (!data) return [];
 
-    let items = [...data];
-    if (taxRelevantOnly) {
-      items = items.filter((item) => item.is_tax_relevant);
-    }
-
-    items.sort((a, b) => {
-      const get = (item: TransactionTaxImpact): number | string => {
-        switch (sortBy) {
-          case "date": return new Date(item.date).getTime();
-          case "event_type": return item.event_type;
-          case "broker": return item.broker ?? "";
-          case "identifier": return item.identifier ?? "";
-          case "direction": return item.direction ?? "";
-          case "units": return parseFloat(item.units);
-          case "price_unit": return parseFloat(item.price_unit);
-          case "total": return parseFloat(item.total);
-          case "impact_type": return item.impact_type ?? "";
-          case "taxable_amount": return parseFloat(item.taxable_amount);
-          case "withheld_tax": return parseFloat(item.withheld_tax);
-          case "tax_liability": return parseFloat(item.tax_liability);
-          case "tax_rate_percent": return parseFloat(item.tax_rate_percent);
-          case "source_country": return item.source_country ?? "";
-        }
-      };
-
-      const av = get(a);
-      const bv = get(b);
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv));
-      return sortDir === "asc" ? cmp : -cmp;
+    const getSortValue = (item: TransactionTaxImpact): number | string => {
+      switch (sortBy) {
+        case "date": return new Date(item.date).getTime();
+        case "event_type": return item.event_type;
+        case "broker": return item.broker ?? "";
+        case "identifier": return item.identifier ?? "";
+        case "direction": return item.direction ?? "";
+        case "units": return parseFloat(item.units);
+        case "price_unit": return parseFloat(item.price_unit);
+        case "total": return parseFloat(item.total);
+        case "impact_type": return item.impact_type ?? "";
+        case "taxable_amount": return parseFloat(item.taxable_amount);
+        case "withheld_tax": return parseFloat(item.withheld_tax);
+        case "tax_liability": return parseFloat(item.tax_liability);
+        case "tax_rate_percent": return parseFloat(item.tax_rate_percent);
+        case "source_country": return item.source_country ?? "";
+      }
+    };
+    const items: (TaxRow & { sortValue: number | string })[] = [];
+    data.forEach((item, index) => {
+      if (!taxRelevantOnly || item.is_tax_relevant) items.push({ id: String(index), item, sortValue: getSortValue(item) });
+    });
+    items.sort(({ sortValue: a }, { sortValue: b }) => {
+      const order = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
+      return sortDir === "asc" ? order : -order;
     });
 
     return items;
@@ -552,149 +475,25 @@ const TransactionTaxView = ({ data, error, isLoading, isFiltered, fromDate, unti
   }
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-4 mb-4">
-        <div className="flex items-center gap-2">
-          <Switch
-            checked={taxRelevantOnly}
-            onCheckedChange={setTaxRelevantOnly}
-            id="tax-relevant"
-          />
-          <label htmlFor="tax-relevant" className="text-sm text-muted-foreground cursor-pointer">
-            Tax relevant only
-          </label>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <Switch checked={taxRelevantOnly} onChange={event => setTaxRelevantOnly(event.currentTarget.checked)} label="Tax relevant only" />
 
-      {isFiltered && (
-        <p className="text-sm text-muted-foreground mb-4">
-          Showing transactions
-          {fromDate && <> from {format(fromDate, "PPP")}</>}
-          {untilDate && <> until {format(untilDate, "PPP")}</>}
-        </p>
-      )}
+      {(fromDate || untilDate) && <FilterPeriod label="Showing transactions" fromDate={fromDate} untilDate={untilDate} />}
 
-      <p className="text-sm text-muted-foreground mb-4">
+      <p className="ds-muted text-sm">
         {filteredAndSorted.length} {filteredAndSorted.length === 1 ? "transaction" : "transactions"}
         {taxRelevantOnly ? " (tax relevant)" : ""}
         <span className="text-xs italic"> &mdash; not tax advice, always double-check.</span>
       </p>
 
       {isLoading ? (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="flex gap-4">
-                  <Skeleton className="h-6 w-24" />
-                  <Skeleton className="h-6 w-32" />
-                  <Skeleton className="h-6 w-20" />
-                  <Skeleton className="h-6 w-24" />
-                </div>
-              ))}
-            </div>
-          </CardContent>
+        <Card role="status" aria-label="Loading transaction tax evidence" className="space-y-3">
+          {Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-6" />)}
         </Card>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="[&_td]:whitespace-nowrap">
-            <TableHeader>
-              <TableRow>
-                <SortableHead column="date" label="Date" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="event_type" label="Type" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="broker" label="Broker" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="identifier" label="Identifier" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="direction" label="Dir." sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="units" label="Units" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="price_unit" label="Price" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="total" label="Total" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="impact_type" label="Impact" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="source_country" label="Src" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="taxable_amount" label="Taxable" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="withheld_tax" label="Est. credit" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="tax_liability" label="Tax left" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <SortableHead column="tax_rate_percent" label="Rate" align="right" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
-                <TableHead>Notes</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredAndSorted.map((item, idx) => {
-                const taxable = parseFloat(item.taxable_amount);
-                const withheldTax = parseFloat(item.withheld_tax);
-                const taxLiability = parseFloat(item.tax_liability);
-                const isGain = taxable > 0;
-                const isLoss = taxable < 0;
-
-                return (
-                  <TableRow key={idx}>
-                    <TableCell>
-                      {format(new Date(item.date), "yyyy-LL-dd")}
-                    </TableCell>
-                    <TableCell>
-                      <span className="inline-flex items-center gap-1">
-                        {item.direction === "Buy" && <ArrowUpIcon className="h-3 w-3 text-muted-foreground" />}
-                        {item.direction === "Sell" && <ArrowDownIcon className="h-3 w-3 text-muted-foreground" />}
-                        {eventTypeLabels[item.event_type]}
-                      </span>
-                    </TableCell>
-                    <TableCell>{item.broker}</TableCell>
-                    <TableCell className="max-w-32 truncate" title={item.name || item.identifier || "-"}>
-                      {item.name || item.identifier || "-"}
-                    </TableCell>
-                    <TableCell>{item.direction || "-"}</TableCell>
-                    <TableCell className="text-right">{parseFloat(item.units).toFixed(2)}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(parseFloat(item.price_unit), item.currency)}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(parseFloat(item.total), item.total_currency)}</TableCell>
-                    <TableCell>
-                      <span
-                        className={cn(
-                          "inline-block px-2 py-0.5 rounded text-xs font-medium",
-                          isGain && "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100",
-                          isLoss && "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100",
-                          !isGain && !isLoss && "bg-muted text-muted-foreground",
-                        )}
-                      >
-                        {item.impact_type}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      {item.source_country ? (
-                        <span
-                          className="inline-block px-1.5 py-0.5 rounded text-xs font-mono font-medium bg-muted"
-                          title={item.dtt_rate_percent != null ? `DTT: ${item.dtt_rate_percent}%` : "No DTT (fallback)"}
-                        >
-                          {item.source_country}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className={cn("text-right font-medium", colorMetric(item.taxable_amount))}>
-                      {taxable !== 0 ? formatCurrency(taxable) : "-"}
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground" title={item.recorded_withholding_tax == null ? "Recorded withholding unavailable" : `Recorded withholding: ${formatCurrency(Number(item.recorded_withholding_tax))}`}>
-                      {withheldTax > 0 ? formatCurrency(withheldTax) : "-"}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {taxLiability > 0 ? formatCurrency(taxLiability) : "-"}
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground">
-                      {parseFloat(item.tax_rate_percent) > 0 ? `${item.tax_rate_percent}%` : "-"}
-                    </TableCell>
-                    <TableCell className="max-w-xs truncate" title={item.notes}>
-                      <span className="text-sm text-muted-foreground">{item.notes}</span>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-          {!filteredAndSorted.length && !isLoading && (
-            <div className="text-center py-12 text-muted-foreground">
-              No transactions match the current filters.
-            </div>
-          )}
-        </div>
+        <DataTable label="Transaction tax impacts" columns={transactionColumns} rows={filteredAndSorted} rowKey={row => row.id}
+          sort={{ key: sortBy, direction: sortDir === "asc" ? "ascending" : "descending" }}
+          onSort={column => handleSort(column as SortColumn)} empty="No transactions match the current filters." />
       )}
       <Disclaimer />
     </div>

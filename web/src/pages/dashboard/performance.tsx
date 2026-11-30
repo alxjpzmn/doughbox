@@ -1,41 +1,56 @@
 import { useState } from "react";
+import { Amount, Card, ChartDataState, DataTable, EmptyState, Heading, InlineAlert, Percentage, RelativeDate, Select, Skeleton, Switch, type Column } from "@doughbox/design-system";
 import useSwr from "swr";
 import PerformanceChart, { type HistoryMeasure } from "@/components/charts/portfolio-performance-chart";
 import PositionPerformanceChart from "@/components/charts/position-performance-chart";
-import { PortfolioOverview, PortfolioPerformance, PositionPerformance } from "@/types/core";
-import EmptyState, { EmptyStateVariants } from "@/components/composite/empty-state";
+import type { PortfolioOverview, PortfolioPerformance, PositionPerformance } from "@/types/core";
+import ImportEmptyState, { EmptyStateVariants } from "@/components/composite/empty-state";
 import { CalculationRefresh } from "@/components/composite/calculation-refresh";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Disclaimer } from "@/components/composite/disclaimer";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Label } from "@/components/ui/label";
 import { BASE_URL, fetcher } from "@/lib/http";
-import { formatCurrency, formatUnixTimestampRelative, formatRelativeAmount, colorMetric } from "@/lib/utils";
+import { formatCurrency, formatUnixTimestampRelative, formatRelativeAmount } from "@/lib/utils";
 
-type SortMethod =
-  | "ascTotalReturn"
-  | "descTotalReturn"
-  | "ascRealized"
-  | "descRealized"
-  | "ascUnrealized"
-  | "descUnrealized"
-  | "ascAlpha"
-  | "descAlpha";
+const sortOptions = [
+  { value: "ascTotalReturn", label: "Total Return Ascending" },
+  { value: "descTotalReturn", label: "Total Return Descending" },
+  { value: "ascRealized", label: "Realized Ascending" },
+  { value: "descRealized", label: "Realized Descending" },
+  { value: "ascUnrealized", label: "Unrealized Ascending" },
+  { value: "descUnrealized", label: "Unrealized Descending" },
+  { value: "ascAlpha", label: "Alpha Ascending" },
+  { value: "descAlpha", label: "Alpha Descending" },
+] as const;
 
-const sorting = (method: SortMethod): ((a: PositionPerformance, b: PositionPerformance) => number) => {
-  const field = method.endsWith("TotalReturn") ? "total_return"
-    : method.endsWith("Realized") ? "realized"
-      : method.endsWith("Unrealized") ? "unrealized" : "alpha";
-  const direction = method.startsWith("asc") ? 1 : -1;
-  return (a, b) => {
-    if (a[field] == null) return b[field] == null ? 0 : 1;
-    if (b[field] == null) return -1;
-    return direction * (Number(a[field]) - Number(b[field]));
-  };
+type SortMethod = typeof sortOptions[number]["value"];
+
+const metricColor = (value: string) => {
+  const metric = parseFloat(value);
+  return metric === 0 ? "ds-muted" : metric < 0 ? "text-[color:var(--ds-text-danger)]" : "text-[color:var(--ds-text-success)]";
 };
+
+const amount = (value?: string) => value == null ? <span className="ds-muted">Unavailable</span>
+  : <Amount className={metricColor(value)} value={formatCurrency(Number(value))} />;
+
+const performanceColumns: Column<PositionPerformance>[] = [
+  {
+    key: "name", label: "Name", rowHeader: true,
+    value: (row) => (
+      <a className="block max-w-48 whitespace-normal break-words hover:underline" href={`https://duckduckgo.com/?q=${row.isin}`} target="_blank" rel="noreferrer">{row.name}</a>
+    ),
+  },
+  {
+    key: "total_return", label: "Return incl. income", numeric: true,
+    value: (row) => Number(row.invested_amount) > 0
+      ? <span className={metricColor(row.total_return)}><Percentage value={formatRelativeAmount(Number(row.total_return))} /></span>
+      : <span className="ds-muted" title="No recorded positive gross purchase baseline">Unavailable</span>,
+  },
+  { key: "realized", label: "Realized trading", numeric: true, value: (row) => amount(row.realized) },
+  { key: "unrealized", label: "Unrealized", numeric: true, value: (row) => amount(row.unrealized) },
+  { key: "income", label: "Income", numeric: true, value: (row) => amount(row.income) },
+  { key: "alpha", label: "Alpha", numeric: true, value: (row) => amount(row.alpha) },
+];
+
+const individualTitle = "Individual performance including recorded income";
 
 const Performance = () => {
   const { data, isLoading, error } = useSwr<PortfolioPerformance>(`${BASE_URL}/performance_overview`, fetcher);
@@ -51,10 +66,18 @@ const Performance = () => {
   );
   const activeSelectionUnknown = showOnlyActivePositions && (activePositionsLoading || !activePortfolio);
   const activeHistoryIncomplete = showOnlyActivePositions && !!activePortfolio?.security_history_gaps.length;
+  const sortField = sortBy.endsWith("TotalReturn") ? "total_return"
+    : sortBy.endsWith("Realized") ? "realized"
+      : sortBy.endsWith("Unrealized") ? "unrealized" : "alpha";
+  const ascending = sortBy.startsWith("asc");
   // filter creates a fresh array, so sorting never mutates SWR's cached response.
   const positions = (data?.position ?? [])
     .filter((position) => !showOnlyActivePositions || activeAssetIds.has(position.isin))
-    .sort(sorting(sortBy));
+    .sort((a, b) => {
+      if (a[sortField] == null) return b[sortField] == null ? 0 : 1;
+      if (b[sortField] == null) return -1;
+      return (ascending ? 1 : -1) * (Number(a[sortField]) - Number(b[sortField]));
+    });
   const visibleAlpha = data?.alpha == null ? null
     : !showOnlyActivePositions ? Number(data.alpha)
       : positions.every((position) => position.alpha != null && Number.isFinite(Number(position.alpha)))
@@ -64,121 +87,90 @@ const Performance = () => {
   return (
     <>
       <CalculationRefresh source="performance" />
-      <div className="mb-6 flex flex-wrap items-center gap-3">
-        <Switch id="performance-active-only" checked={showOnlyActivePositions} onCheckedChange={setShowOnlyActivePositions} />
-        <Label htmlFor="performance-active-only">Active only</Label>
-        <p className="text-sm text-muted-foreground">Applies to history, conviction, individual performance and visible alpha.</p>
-      </div>
+      <Card className="mb-6">
+        <Switch id="performance-active-only" label="Active only" checked={showOnlyActivePositions}
+          description="Applies to history, conviction, individual performance and visible alpha."
+          onChange={(event) => setShowOnlyActivePositions(event.currentTarget.checked)} />
+      </Card>
       {activeHistoryIncomplete ? (
-        <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive-foreground">
-          Active holdings cannot be determined reliably because acquisition history is incomplete. All performance widgets are hidden. Reconcile the history gaps shown on Portfolio, or turn off Active only to view saved full-portfolio results.
-        </p>
+        <InlineAlert tone="danger" live="assertive" title="Active holdings cannot be determined reliably because acquisition history is incomplete.">
+          <p>All performance widgets are hidden. Reconcile the history gaps shown on Portfolio, or turn off Active only to view saved full-portfolio results.</p>
+        </InlineAlert>
       ) : showOnlyActivePositions && activePositionsError ? (
-        <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive-foreground">
-          Active holdings could not be loaded. All performance widgets are hidden until the active selection is available. Turn off Active only to view the full portfolio.
-        </p>
+        <InlineAlert tone="danger" live="assertive" title="Active holdings could not be loaded.">
+          <p>All performance widgets are hidden until the active selection is available. Turn off Active only to view the full portfolio.</p>
+        </InlineAlert>
       ) : activeSelectionUnknown ? (
-        <p role="status" className="py-8 text-sm text-muted-foreground">Loading active holdings for all performance widgets…</p>
+        <ChartDataState state="loading" message="Loading active holdings for all performance widgets…" />
       ) : showOnlyActivePositions && activeAssetIds.size === 0 ? (
-        <p className="py-8 text-sm text-muted-foreground">No active holdings. There is no active-only history, conviction, individual performance or alpha to display.</p>
+        <EmptyState title="No active holdings.">
+          There is no active-only history, conviction, individual performance or alpha to display.
+        </EmptyState>
       ) : error ? (
         error.details?.events_present === false ? (
-          <EmptyState variant={EmptyStateVariants.WithCliInstructionImportTrades} docker={error.details?.in_docker} />
+          <ImportEmptyState variant={EmptyStateVariants.WithCliInstructionImportTrades} docker={error.details?.in_docker} />
         ) : (
-          <p role="alert" className="py-8 text-sm text-muted-foreground">
-            Saved performance is unavailable. Press Refresh performance above to rebuild the exports and save a fresh history snapshot. Opening this page does not calculate performance.
-          </p>
+          <InlineAlert tone="danger" live="assertive" title="Saved performance is unavailable.">
+            <p>Press Refresh performance above to rebuild the exports and save a fresh history snapshot. Opening this page does not calculate performance.</p>
+          </InlineAlert>
         )
       ) : isLoading || !data ? (
-        <>
+        <div className="grid gap-6">
           {["History", "Conviction", "Individual performance"].map((title) => (
-            <Card className="mb-6" key={title}>
-              <CardHeader><Skeleton className="h-6 w-1/4" /><Skeleton className="h-4 w-1/2" /></CardHeader>
-              <CardContent><Skeleton className="h-64 w-full" /></CardContent>
+            <Card className="grid gap-3" key={title} aria-busy="true" aria-label={`Loading ${title.toLowerCase()}`}>
+              <Skeleton className="h-6 w-1/4" />
+              <Skeleton className="h-4 w-1/2" />
+              <Skeleton className="h-64 w-full" />
             </Card>
           ))}
-        </>
+        </div>
       ) : (
         <>
-          <Card className="grid grid-cols-1 gap-2">
-            <CardHeader>
-              <CardTitle>{showOnlyActivePositions ? "Active holdings" : "Portfolio"} P&amp;L history</CardTitle>
-              <CardDescription>
-                Last updated {formatUnixTimestampRelative(data.generated_at)}. P&amp;L includes trading gains after fees, recorded gross EUR security dividends and recorded cash/debt interest, before withholding tax; no projected income or deemed distributions. Percentages divide EUR P&amp;L by cumulative gross EUR purchases or contributions, including purchase fees; they are not annualized.
-                {showOnlyActivePositions ? " History sums the recorded components of today's active holdings, not historical active holdings. Unlinked interest is excluded." : " Unlinked interest is included once for the full portfolio."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+          <div className="grid gap-6">
+            <Card className="grid gap-4 [&>figure]:p-0">
+              <header className="grid gap-1">
+                <Heading>{showOnlyActivePositions ? "Active holdings" : "Portfolio"} P&amp;L history</Heading>
+                <p className="ds-muted text-sm">
+                  Last updated {data.generated_at ? (
+                    <RelativeDate dateTime={new Date(data.generated_at * 1000).toISOString()}>{formatUnixTimestampRelative(data.generated_at)}</RelativeDate>
+                  ) : null}. P&amp;L includes trading gains after fees, recorded gross EUR security dividends and recorded cash/debt interest, before withholding tax; no projected income or deemed distributions. Percentages divide EUR P&amp;L by cumulative gross EUR purchases or contributions, including purchase fees; they are not annualized.
+                  {showOnlyActivePositions ? " History sums the recorded components of today's active holdings, not historical active holdings. Unlinked interest is excluded." : " Unlinked interest is included once for the full portfolio."}
+                </p>
+              </header>
               <PerformanceChart activeOnly={showOnlyActivePositions} activeAssetIds={activeAssetIds}
                 measure={historyMeasure} onMeasureChange={setHistoryMeasure} />
-            </CardContent>
-          </Card>
+            </Card>
 
-          <Card className="mt-6">
-            <CardHeader>
-              <CardTitle>Conviction vs. Result</CardTitle>
-              <CardDescription>
-                Securities P&amp;L includes trading gains after fees and recorded gross EUR dividends, before withholding tax.
-                {visibleAlpha == null ? " Benchmark and alpha unavailable: benchmark data is missing." : ` ${showOnlyActivePositions ? "Visible" : "Total"} alpha: ${formatCurrency(visibleAlpha)}.`}
-                {" "}The benchmark is a nominal price index with no reinvested benchmark dividends and no simulated fees, tax or FX.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+            <Card className="grid gap-4 [&>figure]:p-0">
+              <header className="grid gap-1">
+                <Heading>Conviction vs. Result</Heading>
+                <p className="ds-muted text-sm">
+                  Securities P&amp;L includes trading gains after fees and recorded gross EUR dividends, before withholding tax.
+                  {visibleAlpha == null ? " Benchmark and alpha unavailable: benchmark data is missing." : <> {showOnlyActivePositions ? "Visible" : "Total"} alpha: <Amount value={formatCurrency(visibleAlpha)} />.</>}
+                  {" "}The benchmark is a nominal price index with no reinvested benchmark dividends and no simulated fees, tax or FX.
+                </p>
+              </header>
               <PositionPerformanceChart positions={positions} />
-            </CardContent>
-          </Card>
+            </Card>
 
-          <Card className="mt-6">
-            <CardHeader>
-              <CardTitle>Individual performance including recorded income</CardTitle>
-              <CardDescription>Return includes realized trading P&amp;L, unrealized P&amp;L and recorded gross dividends. Realized remains trading-only; income is shown separately before withholding tax.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Select value={sortBy} onValueChange={(value) => setSortBy(value as SortMethod)}>
-                <SelectTrigger className="w-full sm:w-72"><SelectValue placeholder="Sort by..." /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ascTotalReturn">Total Return Ascending</SelectItem>
-                  <SelectItem value="descTotalReturn">Total Return Descending</SelectItem>
-                  <SelectItem value="ascRealized">Realized Ascending</SelectItem>
-                  <SelectItem value="descRealized">Realized Descending</SelectItem>
-                  <SelectItem value="ascUnrealized">Unrealized Ascending</SelectItem>
-                  <SelectItem value="descUnrealized">Unrealized Descending</SelectItem>
-                  <SelectItem value="ascAlpha">Alpha Ascending</SelectItem>
-                  <SelectItem value="descAlpha">Alpha Descending</SelectItem>
-                </SelectContent>
-              </Select>
+            <Card className="grid gap-4">
+              <header className="grid gap-1">
+                <Heading>{individualTitle}</Heading>
+                <p className="ds-muted text-sm">Return includes realized trading P&amp;L, unrealized P&amp;L and recorded gross dividends. Realized remains trading-only; income is shown separately before withholding tax.</p>
+              </header>
+              <div>
+                <Select label="Sort by" value={sortBy} options={sortOptions} onValueChange={(value) => setSortBy(value as SortMethod)} />
+              </div>
               {positions.length === 0 ? (
-                <p className="py-8 text-sm text-muted-foreground">No securities performance for {showOnlyActivePositions ? "the active holdings" : "this portfolio"}. Manual holdings appear in P&amp;L history only.</p>
+                <EmptyState title={`No securities performance for ${showOnlyActivePositions ? "the active holdings" : "this portfolio"}.`}>
+                  Manual holdings appear in P&amp;L history only.
+                </EmptyState>
               ) : (
-                <Table className="mt-4">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Return incl. income</TableHead>
-                      <TableHead>Realized trading</TableHead>
-                      <TableHead>Unrealized</TableHead>
-                      <TableHead>Income</TableHead>
-                      <TableHead>Alpha</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {positions.map((item) => (
-                      <TableRow key={item.isin}>
-                        <TableCell className="truncate overflow-hidden whitespace-nowrap max-w-48">
-                          <a href={`https://duckduckgo.com/?q=${item.isin}`} target="_blank" rel="noreferrer">{item.name}</a>
-                        </TableCell>
-                        <TableCell><p className={Number(item.invested_amount) > 0 ? colorMetric(item.total_return) : "text-muted-foreground"} title={Number(item.invested_amount) > 0 ? undefined : "No recorded positive gross purchase baseline"}>{Number(item.invested_amount) > 0 ? formatRelativeAmount(Number(item.total_return)) : "Unavailable"}</p></TableCell>
-                        <TableCell><p className={colorMetric(item.realized)}>{formatCurrency(Number(item.realized))}</p></TableCell>
-                        <TableCell><p className={colorMetric(item.unrealized)}>{formatCurrency(Number(item.unrealized))}</p></TableCell>
-                        <TableCell><p className={colorMetric(item.income)}>{formatCurrency(Number(item.income))}</p></TableCell>
-                        <TableCell><p className={item.alpha == null ? "text-muted-foreground" : colorMetric(item.alpha)}>{item.alpha == null ? "Unavailable" : formatCurrency(Number(item.alpha))}</p></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <DataTable label={individualTitle} rows={positions} columns={performanceColumns} rowKey={(row) => row.isin}
+                  sort={{ key: sortField, direction: ascending ? "ascending" : "descending" }} />
               )}
-            </CardContent>
-          </Card>
+            </Card>
+          </div>
           <Disclaimer />
         </>
       )}

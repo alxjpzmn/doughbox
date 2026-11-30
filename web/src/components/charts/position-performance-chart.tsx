@@ -1,87 +1,39 @@
-import React from "react";
-import {
-  ScatterChart,
-  Scatter,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from "recharts";
-import { PositionPerformance } from "@/types/core";
+import { ConvictionScatterChart, type ConvictionPoint } from "@doughbox/design-system";
+import type { PositionPerformance } from "@/types/core";
 import { formatCurrency } from "@/lib/utils";
-
-interface ChartDataItem {
-  total_return: number;
-  invested_amount: number;
-  name: string;
-  isin: string;
-}
 
 interface PositionPerformanceChartProps {
   positions: PositionPerformance[];
 }
 
-const PositionPerformanceChart: React.FC<PositionPerformanceChartProps> = ({ positions }) => {
-  const chartData: ChartDataItem[] = positions.map(({ total_return, invested_amount, name, isin }) => ({
-    total_return: Number(total_return),
-    invested_amount: Number(invested_amount),
-    name,
-    isin,
-  })).filter((entry) => Number.isFinite(entry.invested_amount) && entry.invested_amount > 0 && Number.isFinite(entry.total_return));
-  const largestInvestedAmount = Math.max(...chartData.map((entry) => entry.invested_amount), 0);
-  const largestReturn = Math.max(...chartData.map((entry) => entry.total_return), 0);
-  const smallestReturn = Math.min(...chartData.map((entry) => entry.total_return), -100);
-
-  if (chartData.length === 0) {
-    return <p className="py-8 text-sm text-muted-foreground">{positions.length === 0 ? "No securities performance for the selected holdings. Manual holdings appear in P&L history only." : "Percentage returns are unavailable without a recorded positive gross purchase baseline. Recorded income is still shown in the individual table."}</p>;
-  }
+const PositionPerformanceChart = ({ positions }: PositionPerformanceChartProps) => {
+  let plotted = 0;
+  const points = positions.map(({ total_return, invested_amount, name, isin }): ConvictionPoint => {
+    const gross = Number(invested_amount);
+    const result = Number(total_return);
+    const hasGross = Number.isFinite(gross);
+    const hasBaseline = hasGross && gross > 0;
+    const hasReturn = Number.isFinite(result);
+    if (hasBaseline && hasReturn) plotted++;
+    return {
+      id: isin,
+      label: name,
+      grossPurchases: hasGross ? { plot: gross, display: formatCurrency(gross) } : { plot: null, reason: "Gross purchases unavailable" },
+      returnPercent: !hasBaseline ? { plot: null, reason: "No recorded positive gross purchase baseline" }
+        : !hasReturn ? { plot: null, reason: "Return unavailable" }
+          : { plot: result, display: `${result.toFixed(2)}%` },
+    };
+  });
 
   return (
     <>
-    <ResponsiveContainer width="100%" height={400}>
-      <ScatterChart className="mt-4">
-        <CartesianGrid className="stroke-muted" />
-        <XAxis
-          type="number"
-          dataKey="total_return"
-          name="Return incl. recorded income"
-          unit="%"
-          label={{ fontSize: 14 }}
-          tick={{ fontSize: 14 }}
-          domain={[smallestReturn, largestReturn]}
-        />
-        <YAxis
-          type="number"
-          dataKey="invested_amount"
-          name="Gross Purchases"
-          unit="EUR"
-          hide
-          domain={[0, largestInvestedAmount]}
-        />
-        <Tooltip content={({ payload, active }) => {
-          if (!active || !payload?.length) return null;
-          const { name, total_return, invested_amount } = payload[0].payload as ChartDataItem;
-          return (
-            <div className="bg-muted border rounded p-4 text-sm">
-              <p className="font-bold">{name}</p>
-              <p className="text-muted-foreground">{total_return.toFixed(2)}% Return incl. recorded gross dividends</p>
-              <p className="text-muted-foreground">{formatCurrency(invested_amount)} Gross Purchases</p>
-            </div>
-          );
-        }} />
-        <Scatter data={chartData}>
-          {chartData.map((entry) => (
-            <Cell
-              key={entry.isin}
-              className={entry.total_return > 0 ? "fill-success-foreground" : "fill-destructive-foreground"}
-            />
-          ))}
-        </Scatter>
-      </ScatterChart>
-    </ResponsiveContainer>
-      {chartData.length < positions.length && <p className="mt-3 text-xs text-muted-foreground">Holdings without a recorded positive gross purchase baseline have no percentage return and are omitted from this chart; their recorded income remains in the individual table.</p>}
+      <ConvictionScatterChart points={points} unit="EUR" title="Gross purchases and return"
+        description="Return includes recorded gross dividends"
+        stateMessage={positions.length === 0
+          ? "No securities performance for the selected holdings. Manual holdings appear in P&L history only."
+          : "Percentage returns are unavailable without a recorded positive gross purchase baseline and a recorded return. Recorded income is still shown in the individual table."}
+      />
+      {plotted > 0 && plotted < positions.length && <p className="ds-chart-note">Holdings without a recorded positive gross purchase baseline or known percentage return are omitted from this chart; their recorded income remains in the individual table.</p>}
     </>
   );
 };
