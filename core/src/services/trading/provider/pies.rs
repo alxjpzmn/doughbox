@@ -474,9 +474,11 @@ mod tests {
             }
         }
     }
+    type RecordedRequest = (Method, String, Value, String);
+
     struct Fixture {
         broker: BrokerClient,
-        calls: Arc<Mutex<Vec<(Method, String, Value, String)>>>,
+        calls: Arc<Mutex<Vec<RecordedRequest>>>,
         server: tokio::task::JoinHandle<()>,
     }
     impl Drop for Fixture {
@@ -550,7 +552,7 @@ mod tests {
     fn settings() -> PieCreateSettings {
         PieCreateSettings {
             name: "Approved exact name".into(),
-            dividend_cash_action: DividendCashAction::REINVEST,
+            dividend_cash_action: DividendCashAction::Reinvest,
             instrument_shares: [
                 ("AAPL_US_EQ".into(), "0.7000".into()),
                 ("MSFT_US_EQ".into(), "0.3000".into()),

@@ -16,7 +16,8 @@ where
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema, ToSchema)]
 pub enum DividendCashAction {
-    REINVEST,
+    #[serde(rename = "REINVEST")]
+    Reinvest,
     #[serde(rename = "TO_ACCOUNT_CASH")]
     ToAccountCash,
 }
@@ -476,7 +477,7 @@ fn source_id(mutation: &PreparedPieMutation) -> Option<&str> {
 fn known_target(pie: &PieResult) -> Option<&str> {
     pie.broker_pie_id
         .as_deref()
-        .or_else(|| match &pie.mutation {
+        .or(match &pie.mutation {
             PreparedPieMutation::Update { pie_id, .. } | PreparedPieMutation::Delete { pie_id } => {
                 Some(pie_id.as_str())
             }

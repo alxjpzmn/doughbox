@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { ArrowDownLeftIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
+import catalog from "../design/catalog.json";
 import {
   Amount,
   Button,

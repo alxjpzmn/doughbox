@@ -10,7 +10,7 @@ const StoryAnnotations = import.meta.env.DEV ? lazy(() => import('./story-annota
 const preview: Preview = {
   globalTypes: {
     theme: {
-      description: 'Endo · Theme',
+      description: 'Theme',
       toolbar: {
         icon: 'mirror',
         items: [

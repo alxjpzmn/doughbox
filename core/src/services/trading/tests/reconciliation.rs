@@ -471,6 +471,29 @@ fn submission_catalog(generation: &str) -> catalog::Catalog {
     }
 }
 
+async fn submit_fixture(
+    user_id: &UserId,
+    client: &mut Client,
+    agent: &str,
+    input: SubmitInput,
+) -> anyhow::Result<SubmitOutcome> {
+    let request = serde_json::to_value(&input)?;
+    let broker_account = account::BrokerAccountState {
+        fetched_at: DateTime::UNIX_EPOCH,
+        id: agent.into(),
+        currency: "USD".into(),
+        cash: account::BrokerCash {
+            available_to_trade: Some("100".into()),
+            in_pies: None,
+            reserved_for_orders: None,
+        },
+        total_value: Some("100".into()),
+        positions: Vec::new(),
+        notice: account::BrokerAccountState::NOTICE.into(),
+    };
+    submit_on(user_id, client, agent, input, &submission_catalog("test"), &request, &broker_account).await
+}
+
 #[tokio::test]
 #[ignore = "Requires an isolated TEST_POSTGRES_URL; also run in CI"]
 async fn tenant_isolation_database_trading_concurrent_replay_is_local_and_reconnect_cannot_reuse_catalog() {
@@ -481,35 +504,24 @@ async fn tenant_isolation_database_trading_concurrent_replay_is_local_and_reconn
     db.execute("UPDATE trading_connection SET agent_token_hash='alice',agent_auth_version=1 WHERE user_id=$1", &[&alice.as_str()]).await.unwrap();
     db.execute("UPDATE trading_connection SET agent_token_hash='bob',agent_auth_version=1 WHERE user_id=$1", &[&bob.as_str()]).await.unwrap();
     let (first, replay) = tokio::join!(
-        async {
-            let tx = db.transaction().await.unwrap();
-            let outcome = submit_on(&alice, &tx, "alice", submission(), submission_catalog("test")).await.unwrap();
-            tx.commit().await.unwrap();
-            outcome
-        },
-        async {
-            let tx = other.transaction().await.unwrap();
-            let outcome = submit_on(&alice, &tx, "alice", submission(), submission_catalog("test")).await.unwrap();
-            tx.commit().await.unwrap();
-            outcome
-        }
+        submit_fixture(&alice, &mut db, "alice", submission()),
+        submit_fixture(&alice, &mut other, "alice", submission()),
     );
+    let first = first.unwrap();
+    let replay = replay.unwrap();
     assert_ne!(first.created, replay.created);
     assert_eq!(first.proposal.id, replay.proposal.id);
-    let tx = db.transaction().await.unwrap();
-    let second_owner = submit_on(&bob, &tx, "bob", submission(), submission_catalog("test")).await.unwrap();
-    tx.commit().await.unwrap();
+    assert_eq!(first.proposal.broker_account.as_ref().unwrap().id, "alice");
+    assert_eq!(replay.proposal.broker_account.as_ref().unwrap().id, "alice");
+    let second_owner = submit_fixture(&bob, &mut db, "bob", submission()).await.unwrap();
     assert!(second_owner.created);
     assert_ne!(second_owner.proposal.id, first.proposal.id);
-    let tx = db.transaction().await.unwrap();
+    assert_eq!(second_owner.proposal.broker_account.as_ref().unwrap().id, "bob");
     let mut changed = submission();
     changed.trades[0].quantity = "2".into();
-    assert!(submit_on(&alice, &tx, "alice", changed, submission_catalog("test")).await.is_err());
-    tx.rollback().await.unwrap();
+    assert!(submit_fixture(&alice, &mut db, "alice", changed).await.is_err());
     db.execute("UPDATE trading_connection SET generation='replacement' WHERE user_id=$1", &[&alice.as_str()]).await.unwrap();
-    let tx = db.transaction().await.unwrap();
-    assert!(submit_on(&alice, &tx, "alice", submission(), submission_catalog("test")).await.is_err());
-    tx.rollback().await.unwrap();
+    assert!(submit_fixture(&alice, &mut db, "alice", submission()).await.is_err());
     let counts: Vec<(String, i64)> = db.query(
         "SELECT user_id,count(*) FROM trading_proposals GROUP BY user_id ORDER BY user_id", &[],
     ).await.unwrap().into_iter().map(|row| (row.get(0), row.get(1))).collect();

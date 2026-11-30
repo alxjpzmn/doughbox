@@ -511,11 +511,11 @@ mod tests {
         let mut proposal = proposal("Large Pie", "");
         let operation = PieOperationInput::Create { settings: PieCreateSettings {
             name: "x".repeat(5000),
-            dividend_cash_action: DividendCashAction::REINVEST,
+            dividend_cash_action: DividendCashAction::Reinvest,
             instrument_shares: [("AAPL_US_EQ".into(), "1".into())].into(),
             icon: None, goal: None, end_date: None,
         } };
-        proposal.content = ProposalContent::Pie { pie: domain::prepare(operation, None).unwrap() };
+        proposal.content = ProposalContent::Pie { pie: Box::new(domain::prepare(operation, None).unwrap()) };
         let url = approval_url(&input(Some("https://doughbox.example"))).unwrap();
         assert_deliverable_review_notification(&proposal_notification(&proposal, Some(&url)), &url);
     }
@@ -537,7 +537,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        proposal.content = ProposalContent::Pie { pie: domain::prepare(operation, Some(source)).unwrap() };
+        proposal.content = ProposalContent::Pie { pie: Box::new(domain::prepare(operation, Some(source)).unwrap()) };
         let url = approval_url(&input(Some("https://doughbox.example"))).unwrap();
         assert_deliverable_review_notification(&proposal_notification(&proposal, Some(&url)), &url);
     }

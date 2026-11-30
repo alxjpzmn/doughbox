@@ -48,11 +48,11 @@ pub async fn get_latest_performance_signal(user_id: &crate::database::models::au
                      ORDER BY date DESC
                      LIMIT 1;";
 
-    Ok(client
+    client
         .query_opt(statement, &[&user_id.as_str()])
         .await?
         .map(signal_from_row)
-        .transpose()?)
+        .transpose()
 }
 
 fn signal_from_row(row: tokio_postgres::Row) -> anyhow::Result<PerformanceSignal> {

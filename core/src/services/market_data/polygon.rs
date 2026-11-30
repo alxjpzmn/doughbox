@@ -50,7 +50,7 @@ pub async fn get_stock_split_information(
         let stock_split_information = StockSplit {
             id: hash_string(format!("{}{}", isin, polygon_response_item.execution_date).as_str()),
             ex_date: parse_timestamp(
-                format!("{} 16:00:00", &polygon_response_item.execution_date).as_str(),
+                format!("{} 16:00:00", polygon_response_item.execution_date).as_str(),
             )
             .map_err(|_| anyhow::anyhow!("Polygon returned an invalid split execution date"))?,
             from_factor: polygon_response_item.split_from,

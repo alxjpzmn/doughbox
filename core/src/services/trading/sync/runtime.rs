@@ -1,7 +1,7 @@
-use std::{collections::HashSet, future::Future, time::Duration};
+use std::{collections::HashSet, future::Future, ops::Range, time::Duration};
 
 use anyhow::Context;
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
 use tokio::{sync::watch,task::{JoinHandle,JoinSet},time::{interval,MissedTickBehavior}};
 use tokio_postgres::Client;
 
@@ -112,7 +112,7 @@ async fn run_step(user_id:&UserId,account_id:&str,db:&mut Client,mut stop:watch:
 async fn perform_step(user_id:&UserId,db:&mut Client,step:&mut store::Step,broker:&BrokerClient,stop:&mut watch::Receiver<bool>,lost:&mut watch::Receiver<bool>)->anyhow::Result<()> {
     let from=step.run.report_from.context("Missing report interval")?;let to=step.run.report_to.context("Missing report interval")?;
     if activity::history_feed(&step.run.phase).is_some() || step.run.report_id.as_deref()==Some(activity::HISTORY_COMPLETE) {
-        return history_lists(user_id,db,step,broker,from,to,stop,lost).await;
+        return history_lists(user_id, db, step, broker, from..to, stop, lost).await;
     }
     if step.run.phase=="request_report" {
         // Snapshot existing matches before every POST. A restart between this
@@ -188,7 +188,15 @@ async fn perform_step(user_id:&UserId,db:&mut Client,step:&mut store::Step,broke
     }
 }
 
-async fn history_lists(user_id:&UserId,db:&mut Client,step:&mut store::Step,broker:&BrokerClient,from:chrono::DateTime<chrono::Utc>,to:chrono::DateTime<chrono::Utc>,stop:&mut watch::Receiver<bool>,lost:&mut watch::Receiver<bool>)->anyhow::Result<()> {
+async fn history_lists(
+    user_id: &UserId,
+    db: &mut Client,
+    step: &mut store::Step,
+    broker: &BrokerClient,
+    window: Range<DateTime<Utc>>,
+    stop: &mut watch::Receiver<bool>,
+    lost: &mut watch::Receiver<bool>,
+) -> anyhow::Result<()> {
     if step.run.report_id.as_deref()==Some(activity::HISTORY_COMPLETE) {return store::complete_history(user_id,db,step).await;}
     let feed=activity::history_feed(&step.run.phase).context("Missing history feed")?;
     let path=step.run.report_id.as_deref().filter(|id| id.starts_with("/equity/history/")).map(str::to_owned).unwrap_or_else(|| format!("/equity/history/{feed}?limit=50"));
@@ -200,7 +208,7 @@ async fn history_lists(user_id:&UserId,db:&mut Client,step:&mut store::Step,brok
     };
     let next=activity::next_history_path(feed,page.next_page_path.as_deref())?;
     let instruments=db.query_one("SELECT instruments FROM trading_connection WHERE user_id=$1 AND generation=$2",&[&user_id.as_str(),&step.generation]).await?.get::<_, serde_json::Value>(0);
-    let csv=activity::history_csv(feed,&page.items,from,to,&instruments)?;
+    let csv = activity::history_csv(feed, &page.items, window.start, window.end, &instruments)?;
     if csv.lines().nth(1).is_some() {
         let prepared=prepare_owned(user_id.clone(),csv.into_bytes(),stop.clone(),lost.clone()).await?;
         if *stop.borrow() || *lost.borrow(){anyhow::bail!("Sync stopped before financial application");}

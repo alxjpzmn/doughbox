@@ -104,7 +104,7 @@ pub async fn fetch_and_store_oekb_fund_report(isin: &str) -> anyhow::Result<()> 
     .send()
     .await?;
 
-    println!("Getting OeKB fund reports for {:?}", &isin);
+    println!("Getting OeKB fund reports for {isin:?}");
 
     if response.status().is_success() {
         let oekb_funds_reponse_data =
@@ -174,7 +174,7 @@ pub async fn query_oekb_fund_report(report_id: i32) -> anyhow::Result<Vec<OekbFu
     let client = build_oekb_client();
     let response = add_oekb_headers(client.get(format!(
         "https://my.oekb.at/fond-info/rest/public/steuerMeldung/stmId/{}/privatAnl",
-        &report_id
+        report_id
     )))
     .send()
     .await?;
@@ -196,7 +196,7 @@ pub async fn query_oekb_kest(report_id: i32) -> anyhow::Result<Vec<OekbFullTaxRe
     let client = build_oekb_client();
     let response = add_oekb_headers(client.get(format!(
         "https://my.oekb.at/fond-info/rest/public/steuerMeldung/stmId/{}/ertrStBeh",
-        &report_id
+        report_id
     )))
     .send()
     .await?;

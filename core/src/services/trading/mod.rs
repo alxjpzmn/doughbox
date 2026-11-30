@@ -17,7 +17,7 @@ use rust_decimal::Decimal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::{Client, Row, Transaction};
 use utoipa::ToSchema;
 
 use crate::{
@@ -98,7 +98,7 @@ pub struct Proposal {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProposalContent {
     Trades { trades: Vec<TradeResult> },
-    Pie { pie: pies::PieResult },
+    Pie { pie: Box<pies::PieResult> },
 }
 impl Proposal {
     pub(crate) fn from_row(row: &Row) -> anyhow::Result<Self> {
@@ -369,56 +369,64 @@ pub async fn submit(user_id: &UserId, hash: &str, input: SubmitInput) -> anyhow:
     let tx = client.transaction().await?;
     let request = serde_json::to_value(&input)?;
     let connection = store::agent_connection(user_id, &tx, hash).await?;
-    let generation: String = connection.get("generation");
+    let generation: &str = connection.get("generation");
     ensure!(generation == catalog.generation, "Connection changed. Submit a new proposal.");
-    if let Some(row) = tx.query_opt("SELECT * FROM trading_proposals WHERE user_id=$1 AND generation=$2 AND client_request_id=$3", &[&user_id.as_str(), &generation, &input.client_request_id]).await? {
-        ensure!(row.get::<_, String>("kind") == "trades" && row.get::<_, Value>("request") == request, "Idempotency conflict: client_request_id already has different trades or text.");
-        return Ok(SubmitOutcome { proposal: Proposal::from_row(&row)?, created: false });
+    if let Some(outcome) = replay_submission(user_id, &tx, generation, &input.client_request_id, &request).await? {
+        return Ok(outcome);
     }
     tx.commit().await?;
     let broker_account = account::load(user_id, pies::PieAccess::Agent(hash), false).await?;
     account::validate_trades(&input.trades, &catalog.instruments, &broker_account)?;
+    submit_on(user_id, &mut client, hash, input, &catalog, &request, &broker_account).await
+}
+
+async fn submit_on(
+    user_id: &UserId,
+    client: &mut Client,
+    hash: &str,
+    input: SubmitInput,
+    catalog: &catalog::Catalog,
+    request: &Value,
+    broker_account: &account::BrokerAccountState,
+) -> anyhow::Result<SubmitOutcome> {
     let tx = client.transaction().await?;
     let connection = store::agent_connection(user_id, &tx, hash).await?;
-    ensure!(connection.get::<_, String>("generation") == generation, "Connection changed. Submit a new proposal.");
-    if let Some(row) = tx.query_opt("SELECT * FROM trading_proposals WHERE user_id=$1 AND generation=$2 AND client_request_id=$3", &[&user_id.as_str(), &generation, &input.client_request_id]).await? {
-        ensure!(row.get::<_, String>("kind") == "trades" && row.get::<_, Value>("request") == request, "Idempotency conflict: client_request_id already has different trades or text.");
-        return Ok(SubmitOutcome { proposal: Proposal::from_row(&row)?, created: false });
+    let generation: &str = connection.get("generation");
+    ensure!(generation == catalog.generation, "Connection changed. Submit a new proposal.");
+    if let Some(outcome) = replay_submission(user_id, &tx, generation, &input.client_request_id, request).await? {
+        return Ok(outcome);
     }
-    let instruments = catalog.instruments;
     let mut trades = Vec::with_capacity(input.trades.len());
-    for trade in &input.trades {
-        let instrument = instruments.iter().find(|item| item.ticker == trade.ticker).with_context(|| format!("Unknown Trading 212 ticker: {}. Use search_instruments.", trade.ticker))?;
-        trades.push(TradeResult { trade: trade.clone(), name: instrument.name.clone(), currency: instrument.currency.clone(), status: "pending".into(), broker_order_id: None, error: None });
+    for trade in input.trades {
+        let instrument = catalog.instruments.iter().find(|item| item.ticker == trade.ticker).with_context(|| format!("Unknown Trading 212 ticker: {}. Use search_instruments.", trade.ticker))?;
+        trades.push(TradeResult { trade, name: instrument.name.clone(), currency: instrument.currency.clone(), status: "pending".into(), broker_order_id: None, error: None });
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let environment: String = connection.get("environment");
-    let account_value = serde_json::to_value(&broker_account)?;
-    let row = tx.query_one("INSERT INTO trading_proposals (user_id,id,generation,client_request_id,request,title,note,environment,trades,broker_account) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *", &[&user_id.as_str(), &id, &generation, &input.client_request_id, &request, &input.title, &input.note, &environment, &serde_json::to_value(trades)?, &account_value]).await?;
+    let environment: &str = connection.get("environment");
+    let account_value = serde_json::to_value(broker_account)?;
+    let row = tx.query_one("INSERT INTO trading_proposals (user_id,id,generation,client_request_id,request,title,note,environment,trades,broker_account) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *", &[&user_id.as_str(), &id, &generation, &input.client_request_id, request, &input.title, &input.note, &environment, &serde_json::to_value(trades)?, &account_value]).await?;
     let proposal = Proposal::from_row(&row)?;
     tx.commit().await?;
     Ok(SubmitOutcome { proposal, created: true })
 }
 
-async fn submit_on(user_id: &UserId, tx: &Transaction<'_>, hash: &str, input: SubmitInput, catalog: catalog::Catalog) -> anyhow::Result<SubmitOutcome> {
-    let connection = store::agent_connection(user_id, tx, hash).await?;
-    let generation: String = connection.get("generation");
-    ensure!(generation == catalog.generation, "Connection changed. Submit a new proposal.");
-    let request = serde_json::to_value(&input)?;
-    if let Some(row) = tx.query_opt("SELECT * FROM trading_proposals WHERE user_id=$1 AND generation=$2 AND client_request_id=$3", &[&user_id.as_str(), &generation, &input.client_request_id]).await? {
-        ensure!(row.get::<_, String>("kind") == "trades" && row.get::<_, Value>("request") == request, "Idempotency conflict: client_request_id already has different trades or text.");
-        return Ok(SubmitOutcome { proposal: Proposal::from_row(&row)?, created: false });
-    }
-    let mut trades = Vec::with_capacity(input.trades.len());
-    for trade in &input.trades {
-        let instrument = catalog.instruments.iter().find(|item| item.ticker == trade.ticker).with_context(|| format!("Unknown Trading 212 ticker: {}.", trade.ticker))?;
-        trades.push(TradeResult { trade: trade.clone(), name: instrument.name.clone(), currency: instrument.currency.clone(), status: "pending".into(), broker_order_id: None, error: None });
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    let environment: String = connection.get("environment");
-    let row = tx.query_one("INSERT INTO trading_proposals (user_id,id,generation,client_request_id,request,title,note,environment,trades) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *", &[&user_id.as_str(), &id, &generation, &input.client_request_id, &request, &input.title, &input.note, &environment, &serde_json::to_value(trades)?]).await?;
-    Ok(SubmitOutcome { proposal: Proposal::from_row(&row)?, created: true })
+async fn replay_submission(
+    user_id: &UserId,
+    tx: &Transaction<'_>,
+    generation: &str,
+    client_request_id: &str,
+    request: &Value,
+) -> anyhow::Result<Option<SubmitOutcome>> {
+    let Some(row) = tx.query_opt(
+        "SELECT * FROM trading_proposals WHERE user_id=$1 AND generation=$2 AND client_request_id=$3",
+        &[&user_id.as_str(), &generation, &client_request_id],
+    ).await? else {
+        return Ok(None);
+    };
+    ensure!(row.get::<_, &str>("kind") == "trades" && row.get::<_, Value>("request") == *request, "Idempotency conflict: client_request_id already has different trades or text.");
+    Ok(Some(SubmitOutcome { proposal: Proposal::from_row(&row)?, created: false }))
 }
+
 pub async fn search(user_id: &UserId, hash: &str, query: &str) -> anyhow::Result<Vec<Instrument>> {
     validate_search(query)?;
     Ok(match_instruments(catalog::load(user_id, hash).await?.instruments, query))
@@ -485,10 +493,10 @@ async fn execute(user_id: &UserId, id: &str, approval: pies::PieApprovalInput) -
 }
 async fn execute_locked(user_id: &UserId, client: &mut tokio_postgres::Client, id: &str, approval: pies::PieApprovalInput) -> anyhow::Result<Proposal> {
     ensure!(
-        store::execution_lock(user_id, &client).await?,
+        store::execution_lock(user_id, client).await?,
         "Another proposal is executing. Wait for it to finish."
     );
-    store::recover_on(user_id, &client).await?;
+    store::recover_on(user_id, client).await?;
     let tx = client.transaction().await?;
     crate::database::queries::trading212_import::lock_owner(user_id, &tx).await?;
     let connection = tx
@@ -586,7 +594,7 @@ async fn execute_locked(user_id: &UserId, client: &mut tokio_postgres::Client, i
                     Some("Not sent: an earlier trade failed or has an uncertain outcome.".into());
             }
         }
-        store::save_trades(user_id, &client, id, trades).await?;
+        store::save_trades(user_id, client, id, trades).await?;
         if stop {
             break;
         }

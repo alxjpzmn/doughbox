@@ -6,7 +6,11 @@ pub(crate) use prepare::{
     canonical_decimal, canonical_timestamp, fingerprint_native, prepare_trading212_csv,
     PreparedT212Batch, PreparedT212Row, T212Financial,
 };
-pub(crate) use reconcile::{apply_trading212_batch, candidates_for_rows, create_event, current_evidence_conflicts, insert_financial, legacy_fx_source_matches, legacy_income_key_matches, withholding_reported, Candidate};
+pub(crate) use reconcile::{
+    apply_trading212_batch, candidates_for_rows, create_event, current_evidence_conflicts,
+    insert_financial, legacy_fx_source_matches, legacy_income_key_matches, withholding_reported,
+    Candidate, NewActivityEvent,
+};
 
 use crate::{
     database::{db_client, models::auth::UserId},
