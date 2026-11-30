@@ -1,203 +1,125 @@
-import { EventType, TradeDirection, PortfolioEvent } from '@/types/core';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowDownLeftIcon, ArrowsDownUpIcon, ArrowUpRightIcon, HandCoinsIcon, ScrollIcon, ScalesIcon } from '@phosphor-icons/react';
-import { Separator } from '@/components/ui/separator';
-import { Skeleton } from '@/components/ui/skeleton';
-import { formatCurrency, formatDate } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
+import { Card, Divider, InvestmentEvent, Receipt, Skeleton, StatusBadge } from "@doughbox/design-system";
+import { ArrowDownLeftIcon, ArrowUpRightIcon, ScalesIcon, ScrollIcon } from "@phosphor-icons/react";
+import { formatCurrency, formatDate } from "@/lib/utils";
+import { EventType, TradeDirection, type PortfolioEvent } from "@/types/core";
 
 interface TimelineCardProps {
-  timelineEvent: PortfolioEvent
+  timelineEvent: PortfolioEvent;
 }
 
-const TaxStatus: React.FC<TimelineCardProps> = ({ timelineEvent }) =>
-  timelineEvent.tax_supported ? null : (
-    <Badge variant="outline">Tax excluded</Badge>
-  )
-
-function ImportAttribution({ timelineEvent }: TimelineCardProps) {
-  if (timelineEvent.import_source === 'trading212_api') {
-    const importedAt = timelineEvent.imported_at ? new Date(timelineEvent.imported_at).toLocaleString() : 'time unavailable';
-    return <Badge variant="outline" title={`Trading 212 API · ${importedAt}`}>Auto-imported</Badge>;
+function importAttribution(event: PortfolioEvent) {
+  if (event.import_source === "trading212_api") {
+    const importedAt = event.imported_at ? new Date(event.imported_at).toLocaleString() : "time unavailable";
+    return `Auto-imported · Trading 212 API · ${importedAt}`;
   }
-  if (timelineEvent.import_source === 'statement_csv') return <Badge variant="outline">CSV import</Badge>;
-  return null;
-}
-const SkeletonCard: React.FC = () => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <Skeleton className="h-6 w-1/4 " /> {/* Placeholder for Direction */}
-        </CardTitle>
-        <CardDescription>
-          <Skeleton className="h-4 w-1/2" /> {/* Placeholder for Identifier */}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Skeleton className="h-6 w-3/4" /> {/* Placeholder for Units and Price */}
-        <Separator className="my-2" />
-        <div className="flex justify-between items-center">
-          <Skeleton className="h-4 w-1/3" /> {/* Placeholder for Date */}
-          <Skeleton className="h-4 w-4" /> {/* Placeholder for Direction Icon */}
-        </div>
-      </CardContent>
-    </Card>
-  )
+  if (event.import_source === "statement_csv") return "CSV import";
 }
 
-const TradeCard: React.FC<TimelineCardProps> = ({ timelineEvent }) => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          {timelineEvent.direction}
-        </CardTitle>
-        <CardDescription>
-          {timelineEvent.name ?? timelineEvent.identifier}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p className='text-xl font-bold'>{timelineEvent.units}{timelineEvent.unit_label ? ` ${timelineEvent.unit_label}` : ''} @ {formatCurrency(parseFloat(timelineEvent.price_unit), timelineEvent.currency)} → {formatCurrency(parseFloat(timelineEvent.total), timelineEvent.total_currency)}</p>
-        <Separator className='my-2' />
-        <div className='flex justify-between items-center gap-2'>
-          <p className='text-muted-foreground text-sm'>{formatDate(new Date(timelineEvent?.date))}</p>
-          <div className="flex items-center gap-2">
-            <TaxStatus timelineEvent={timelineEvent} />
-            <ImportAttribution timelineEvent={timelineEvent} />
-            {timelineEvent.direction === TradeDirection.Buy ? <ArrowDownLeftIcon className='text-success-foreground' size={16} /> : <ArrowUpRightIcon className='text-destructive-foreground' size={16} />}
-          </div>
-        </div>
-      </CardContent>
-    </Card >
-  )
+function eventReceipt(event: PortfolioEvent) {
+  return {
+    time: formatDate(new Date(event.date)),
+    source: importAttribution(event),
+    taxExcluded: !event.tax_supported,
+  };
 }
 
-const InterestCard: React.FC<TimelineCardProps> = ({ timelineEvent }) => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          Interest
-        </CardTitle>
-        <CardDescription>
-          {timelineEvent.name ?? (timelineEvent.event_type === EventType.ShareInterest ? 'Share Lending Interest' : timelineEvent.event_type === EventType.PrivateDebtInterest ? 'Private debt interest' : 'Cash Interest')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p className='text-xl font-bold'>{formatCurrency(parseFloat(timelineEvent.units), timelineEvent.currency)} → {formatCurrency(parseFloat(timelineEvent.total), timelineEvent.total_currency)}</p>
-        <Separator className='my-2' />
-        <div className='flex justify-between items-center gap-2'>
-          <p className='text-muted-foreground text-sm'>{formatDate(new Date(timelineEvent?.date))}</p>
-          <div className="flex items-center gap-2">
-            <TaxStatus timelineEvent={timelineEvent} />
-            <ImportAttribution timelineEvent={timelineEvent} />
-            <HandCoinsIcon size={16} className='text-indigo-400' />
-          </div>
-        </div>
-      </CardContent>
-    </Card >
-  )
+function currencyFlow(event: PortfolioEvent) {
+  return `${formatCurrency(event.units, event.currency)} → ${formatCurrency(event.total, event.total_currency)}`;
 }
 
-const DividendCard: React.FC<TimelineCardProps> = ({ timelineEvent }) => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          Dividend
-        </CardTitle>
-        <CardDescription>
-          {timelineEvent.identifier}{timelineEvent.event_type === EventType.DividendAequivalent && ', Aequivalent'}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p>
-        </p>
-        <p className='text-xl font-bold'>{formatCurrency(parseFloat(timelineEvent.units), timelineEvent.currency)} → {formatCurrency(parseFloat(timelineEvent.total), timelineEvent.total_currency)}</p>
-        <Separator className='my-2' />
-        <div className='flex justify-between items-center gap-2'>
-          <p className='text-muted-foreground text-sm'>{formatDate(new Date(timelineEvent?.date))}</p>
-          <div className="flex items-center gap-2">
-            <TaxStatus timelineEvent={timelineEvent} />
-            <ImportAttribution timelineEvent={timelineEvent} />
-            <ScrollIcon size={16} className='text-indigo-400' />
-          </div>
-        </div>
-      </CardContent>
-    </Card >
-  )
+function ReceiptAttribution({ timelineEvent }: TimelineCardProps) {
+  const source = importAttribution(timelineEvent);
+  if (!source && timelineEvent.tax_supported) return null;
+  return <>
+    {!timelineEvent.tax_supported && <StatusBadge>Tax excluded</StatusBadge>}
+    {source && <span className="ds-muted text-xs">{source}</span>}
+  </>;
 }
 
-const FxCard: React.FC<TimelineCardProps> = ({ timelineEvent }) => {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          Foreign Exchange
-        </CardTitle>
-        <CardDescription>
-          {timelineEvent.identifier}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p className='text-xl font-bold'>{formatCurrency(parseFloat(timelineEvent.units), timelineEvent.identifier?.slice(0, 3))} @ {formatCurrency(parseFloat(timelineEvent.price_unit), timelineEvent.identifier?.slice(3, 6))} → {formatCurrency(parseFloat(timelineEvent.total), timelineEvent.identifier?.slice(3, 6))}</p>
-        <Separator className='my-2' />
-        <div className='flex justify-between items-center gap-2'>
-          <p className='text-muted-foreground text-sm'>{formatDate(new Date(timelineEvent?.date))}</p>
-          <div className="flex items-center gap-2">
-            <TaxStatus timelineEvent={timelineEvent} />
-            <ImportAttribution timelineEvent={timelineEvent} />
-            <ArrowsDownUpIcon size={16} className='text-pink-400' />
-          </div>
-        </div>
-      </CardContent>
-    </Card >
-  )
-}
+const SkeletonCard = () => (
+  <Card aria-hidden="true" className="space-y-3">
+    <Skeleton className="h-6 w-1/4" />
+    <Skeleton className="w-1/2" />
+    <Skeleton className="h-6 w-3/4" />
+    <Divider />
+    <Skeleton className="w-1/3" />
+  </Card>
+);
 
-const activityLabels: Partial<Record<EventType, string>> = {
-  [EventType.Deposit]: "Deposit",
-  [EventType.Withdrawal]: "Withdrawal",
-  [EventType.PrincipalAdvance]: "Principal advance",
-  [EventType.PrincipalRepayment]: "Principal repayment",
-  [EventType.OpeningBalance]: "Opening balance",
-  [EventType.BalanceReconciliation]: "Balance reconciliation",
-  [EventType.Valuation]: "Manual valuation",
-}
+const TradeCard = ({ timelineEvent }: TimelineCardProps) => {
+  const event = timelineEvent;
+  const instrument = event.name ?? event.identifier;
+  const amount = `${event.units}${event.unit_label ? ` ${event.unit_label}` : ""} @ ${formatCurrency(event.price_unit, event.currency)} → ${formatCurrency(event.total, event.total_currency)}`;
+  if (!event.direction) {
+    return <Receipt title={instrument ? `Trade · ${instrument}` : "Trade"} time={formatDate(new Date(event.date))}
+      amount={amount} attribution={<ReceiptAttribution timelineEvent={event} />} />;
+  }
+  return <InvestmentEvent {...eventReceipt(event)} kind={event.direction === TradeDirection.Buy ? "buy" : "sell"}
+    instrument={instrument} amount={amount} />;
+};
 
-const AssetActivityCard: React.FC<TimelineCardProps> = ({ timelineEvent }) => {
-  const isIncoming = timelineEvent.event_type === EventType.Deposit
-    || timelineEvent.event_type === EventType.PrincipalAdvance
-  const isSnapshot = timelineEvent.event_type === EventType.OpeningBalance
-    || timelineEvent.event_type === EventType.BalanceReconciliation
-  const isValuation = timelineEvent.event_type === EventType.Valuation
-  const ActivityIcon = isSnapshot ? ScalesIcon : isIncoming ? ArrowDownLeftIcon : ArrowUpRightIcon
+const InterestCard = ({ timelineEvent }: TimelineCardProps) => {
+  const event = timelineEvent;
+  const instrument = event.name ?? (
+    event.event_type === EventType.ShareInterest ? "Share Lending Interest"
+      : event.event_type === EventType.PrivateDebtInterest ? "Private debt interest" : "Cash Interest"
+  );
+  return <InvestmentEvent {...eventReceipt(event)} kind="interest" instrument={instrument} amount={currencyFlow(event)} />;
+};
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{activityLabels[timelineEvent.event_type]}</CardTitle>
-        <CardDescription>{timelineEvent.name ?? "Custom asset"}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p className='text-xl font-bold'>
-          {isValuation
-            ? `${formatCurrency(parseFloat(timelineEvent.price_unit), timelineEvent.currency)}${timelineEvent.unit_label ? ` per ${timelineEvent.unit_label}` : ''} → ${formatCurrency(parseFloat(timelineEvent.total), timelineEvent.total_currency)}`
-            : `${formatCurrency(parseFloat(timelineEvent.units), timelineEvent.currency)} → ${formatCurrency(parseFloat(timelineEvent.total), timelineEvent.total_currency)}`}
-        </p>
-        {isSnapshot && <p className="text-muted-foreground mt-1 text-xs">Absolute balance · opening baseline or unexplained balance adjustment, not investment income</p>}
-        <Separator className='my-2' />
-        <div className='flex justify-between items-center gap-2'>
-          <p className='text-muted-foreground text-sm'>{formatDate(new Date(timelineEvent.date))}</p>
-          <div className="flex items-center gap-2">
-            <TaxStatus timelineEvent={timelineEvent} />
-            <ActivityIcon className={isIncoming ? "text-success-foreground" : isSnapshot || isValuation ? "text-muted-foreground" : "text-destructive-foreground"} size={16} />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
+const DividendCard = ({ timelineEvent }: TimelineCardProps) => {
+  const event = timelineEvent;
+  if (event.event_type === EventType.DividendAequivalent) {
+    const instrument = [event.identifier, "Aequivalent"].filter(Boolean).join(", ");
+    return <Receipt title={`Dividend · ${instrument}`} icon={<ScrollIcon size={16} />} amount={currencyFlow(event)}
+      time={formatDate(new Date(event.date))} comment="OeKB fund report event, not a cash dividend."
+      attribution={<ReceiptAttribution timelineEvent={event} />} />;
+  }
+  return <InvestmentEvent {...eventReceipt(event)} kind="dividend" instrument={event.identifier} amount={currencyFlow(event)} />;
+};
+
+const FxCard = ({ timelineEvent }: TimelineCardProps) => {
+  const event = timelineEvent;
+  const from = event.identifier?.slice(0, 3);
+  const to = event.identifier?.slice(3, 6);
+  const amount = `${formatCurrency(event.units, from)} @ ${formatCurrency(event.price_unit, to)} → ${formatCurrency(event.total, to)}`;
+  return <InvestmentEvent {...eventReceipt(event)} kind="fx" instrument={event.identifier} amount={amount} />;
+};
+
+const balanceExplanation = "Absolute balance · opening baseline or unexplained balance adjustment, not investment income";
+
+const AssetActivityCard = ({ timelineEvent }: TimelineCardProps) => {
+  const event = timelineEvent;
+  const instrument = event.name ?? "Custom asset";
+  switch (event.event_type) {
+    case EventType.Valuation: {
+      const amount = `${formatCurrency(event.price_unit, event.currency)}${event.unit_label ? ` per ${event.unit_label}` : ""} → ${formatCurrency(event.total, event.total_currency)}`;
+      return <InvestmentEvent {...eventReceipt(event)} kind="valuation" instrument={instrument} amount={amount}
+        source={importAttribution(event) ?? "Manual"} />;
+    }
+    case EventType.BalanceReconciliation:
+      return <InvestmentEvent {...eventReceipt(event)} kind="balance" instrument={instrument}
+        amount={currencyFlow(event)} comment={balanceExplanation} />;
+    case EventType.Deposit:
+      return <InvestmentEvent {...eventReceipt(event)} kind="deposit" instrument={instrument} amount={currencyFlow(event)} />;
+    case EventType.OpeningBalance:
+    case EventType.Withdrawal:
+    case EventType.PrincipalAdvance:
+    case EventType.PrincipalRepayment: {
+      const activity = {
+        [EventType.OpeningBalance]: { label: "Opening balance", icon: <ScalesIcon size={16} />, direction: undefined },
+        [EventType.Withdrawal]: { label: "Withdrawal", icon: <ArrowUpRightIcon size={16} />, direction: "outgoing" },
+        [EventType.PrincipalAdvance]: { label: "Principal advance", icon: <ArrowDownLeftIcon size={16} />, direction: undefined },
+        [EventType.PrincipalRepayment]: { label: "Principal repayment", icon: <ArrowUpRightIcon size={16} />, direction: undefined },
+      } as const;
+      const { label, icon, direction } = activity[event.event_type];
+      return <Receipt title={`${label} · ${instrument}`} icon={icon} direction={direction} amount={currencyFlow(event)}
+        time={formatDate(new Date(event.date))} comment={event.event_type === EventType.OpeningBalance ? balanceExplanation : undefined}
+        attribution={<ReceiptAttribution timelineEvent={event} />} />;
+    }
+    default:
+      return null;
+  }
+};
 
 export { SkeletonCard, TradeCard, InterestCard, DividendCard, FxCard, AssetActivityCard };

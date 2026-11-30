@@ -4,12 +4,10 @@ import useSWR, { useSWRConfig } from 'swr';
 import { BASE_URL, fetcher, getPrivateRequestEpoch, isCurrentPrivateRequestEpoch, sendMutateRequest, type HttpError } from '@/lib/http';
 import { isImportedFinancialCacheKey } from '@/lib/import-cache';
 import { canMatch, chooseReview, retainReviewDraft, reviewAccount, reviewKey, selectedCandidate, type ReviewDraft } from '@/lib/trading-review';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
+import {
+  Amount, Button, Card, Checkbox, Disclosure, Field, Fieldset, Heading, InlineAlert,
+  MetadataList, Radio, ScrollArea, Select, StatusBadge, Switch, type StatusTone,
+} from '@doughbox/design-system';
 import type { T212ReviewCandidate, T212ReviewItem, T212ReviewPage, T212SyncAccount, T212SyncRun, T212SyncStatus } from '@/types/trading';
 
 export const tradingSyncUrl = `${BASE_URL}/trading/sync`;
@@ -24,6 +22,16 @@ const phaseLabels: Record<T212SyncRun['phase'], string> = {
   history_dividends: 'Reading dividend history',
   history_transactions: 'Reading cash history',
 };
+const runStatus = {
+  queued: { label: 'Queued', tone: 'neutral' },
+  running: { label: 'Running', tone: 'running' },
+  waiting: { label: 'Waiting', tone: 'warning' },
+  needs_review: { label: 'Review required', tone: 'warning' },
+  succeeded: { label: 'Succeeded', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+} satisfies Record<T212SyncRun['status'], { label: string; tone: StatusTone }>;
+const syncSurface = 'rounded-[var(--ds-radius-md)] border border-[color:var(--ds-border)] p-3';
 
 function message(error: unknown): string {
   return error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
@@ -85,10 +93,10 @@ export function Trading212SyncSummary() {
   const account = data?.accounts.find(item => item.id === data.current_account_id) ?? null;
   const review = data?.review_batches.reduce((total, batch) => total + batch.review_count, 0) ?? 0;
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+    <Card className={`mb-4 flex flex-wrap items-center justify-between gap-3 ${syncSurface}`}>
       <div className="min-w-0 space-y-1">
         <p className="text-sm font-medium">{account ? `Trading 212 ${account.environment === 'demo' ? 'demo' : 'live'} history` : 'Trading 212 history'}</p>
-        <p className="text-xs text-muted-foreground">
+        <p className="ds-muted text-xs">
           {!online ? 'Offline — sync status is not current.'
             : error ? 'Sync status could not be refreshed.'
             : !data ? 'Loading sync status…'
@@ -99,8 +107,8 @@ export function Trading212SyncSummary() {
           {financialRefreshError && <span role="alert"> · {financialRefreshError}</span>}
         </p>
       </div>
-      <Button asChild variant="outline" size="sm"><Link href={setupHref}>Manage sync</Link></Button>
-    </div>
+      <Link href={setupHref} className="text-sm font-medium underline">Manage sync</Link>
+    </Card>
   );
 }
 
@@ -184,74 +192,80 @@ export function Trading212SyncPanel() {
   };
 
   return (
-    <Card id="t212-history-sync">
-      <CardHeader>
-        <CardTitle>Live history sync</CardTitle>
-        <CardDescription>Imports the connected demo or live account. Demo activity is practice history and is excluded from portfolio totals and taxes. Daily sync runs every 24 hours; you can also sync now or upload a CSV.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading live sync status…</p>}
-        {!online && <p role="alert" className="text-sm text-red-700 dark:text-red-300">Offline. Broker and review controls are disabled until the connection returns.</p>}
-        {error && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">Sync status could not be refreshed. Broker controls are disabled until it reconnects. {data ? 'Last loaded status is shown. ' : ''}{message(error)}</p>}
-        {data && !data.available && <p className="text-sm text-muted-foreground">{data.unavailable_reason}</p>}
+    <Card id="t212-history-sync" className="space-y-4">
+      <header className="space-y-2">
+        <Heading>Live history sync</Heading>
+        <p className="ds-muted text-sm">Imports the connected demo or live account. Demo activity is practice history and is excluded from portfolio totals and taxes. Daily sync runs every 24 hours; you can also sync now or upload a CSV.</p>
+      </header>
+      <div className="space-y-4">
+        {!data && !error && <p role="status" className="ds-muted text-sm">Loading live sync status…</p>}
+        {!online && <InlineAlert title="Offline" tone="danger" live="assertive">Broker and review controls are disabled until the connection returns.</InlineAlert>}
+        {error && <InlineAlert title="Sync status could not be refreshed" tone="danger" live="assertive">Broker controls are disabled until it reconnects. {data ? 'Last loaded status is shown. ' : ''}{message(error)}</InlineAlert>}
+        {data && !data.available && <p className="ds-muted text-sm">{data.unavailable_reason}</p>}
         {account && <div className="space-y-1 text-sm">
           <p>{account.environment === 'demo' ? 'Demo' : 'Live'} account <span className="break-all font-medium">{account.broker_account_id}</span>{account.currency ? ` · ${account.currency}` : ''}</p>
-          <p className="text-xs text-muted-foreground">Covered through {when(account.synced_through)} · Last success {when(account.last_success_at)} · {account.backfill_complete ? 'Initial history complete' : `Backfill cursor ${when(account.backfill_cursor)}`}</p>
+          <p className="ds-muted text-xs">Covered through {when(account.synced_through)} · Last success {when(account.last_success_at)} · {account.backfill_complete ? 'Initial history complete' : `Backfill cursor ${when(account.backfill_cursor)}`}</p>
         </div>}
-        {data && draftEnabled === null ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+        {data && draftEnabled === null ? <div className={`flex flex-wrap items-center justify-between gap-3 ${syncSurface}`}>
           <div>
             <p className="text-sm font-medium">Daily (every 24 hours)</p>
-            <p className="text-xs text-muted-foreground">{account?.schedule_enabled ? `Next run ${when(account.next_run_at)}` : 'Paused. Enabling starts the first run immediately.'}</p>
+            <p className="ds-muted text-xs">{account?.schedule_enabled ? `Next run ${when(account.next_run_at)}` : 'Paused. Enabling starts the first run immediately.'}</p>
           </div>
           <Button type="button" variant="outline" size="sm" disabled={brokerDisabled} onClick={() => { if (connection && account) setDraft({ ...connection, enabled: account.schedule_enabled }); setFailure(null); }}>Manage scheduler</Button>
-        </div> : data && <form className="space-y-3 rounded-lg border p-3" onSubmit={event => { event.preventDefault(); void saveSchedule(); }}>
-          <div className="flex items-center gap-3">
-            <Switch id="t212-daily-sync" checked={draftEnabled ?? false} disabled={brokerDisabled} onCheckedChange={enabled => setDraft(current => current && { ...current, enabled })} />
-            <Label htmlFor="t212-daily-sync">Daily (every 24 hours)</Label>
-          </div>
-          <p className="text-xs text-muted-foreground">Pausing stops future scheduled claims, not a run already started. Saving the same setting keeps its deadline. Downtime creates one catch-up run, not one per missed day.</p>
+        </div> : data && <form className={`space-y-3 ${syncSurface}`} onSubmit={event => { event.preventDefault(); void saveSchedule(); }}>
+          <Switch id="t212-daily-sync" label="Daily (every 24 hours)" checked={draftEnabled ?? false}
+            disabled={brokerDisabled} onChange={event => {
+              const enabled = event.currentTarget.checked;
+              setDraft(current => current && { ...current, enabled });
+            }} />
+          <p className="ds-muted text-xs">Pausing stops future scheduled claims, not a run already started. Saving the same setting keeps its deadline. Downtime creates one catch-up run, not one per missed day.</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="sm" disabled={brokerDisabled}>{saving ? 'Saving…' : 'Save schedule'}</Button>
+            <Button type="submit" size="sm" disabled={brokerDisabled} busy={saving} busyLabel="Saving…">Save schedule</Button>
             <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => { setDraft(null); setFailure(null); }}>Cancel</Button>
           </div>
         </form>}
-        {active && <div role="status" className="space-y-1 rounded-lg border p-3 text-sm">
-          <p className="font-medium">{active.status === 'waiting' ? 'Waiting' : active.status === 'needs_review' ? 'Review required' : 'Sync in progress'} · {phaseLabels[active.phase]}</p>
-          <p className="text-xs text-muted-foreground">{counts(active)}{active.error_message ? ` · ${active.error_message}` : ''}</p>
-          {active.status === 'waiting' && <p className="text-xs text-muted-foreground">Next attempt {when(active.next_attempt_at)}. This does not block trading execution.</p>}
+        {active && <div role="status" className={`space-y-2 ${syncSurface}`}>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <StatusBadge tone={runStatus[active.status].tone}>{active.status === 'running' ? 'Sync in progress' : runStatus[active.status].label}</StatusBadge>
+            <span>{phaseLabels[active.phase]}</span>
+          </div>
+          <p className="ds-muted text-xs">{counts(active)}{active.error_message ? ` · ${active.error_message}` : ''}</p>
+          {active.status === 'waiting' && <p className="ds-muted text-xs">Next attempt {when(active.next_attempt_at)}. This does not block trading execution.</p>}
         </div>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={brokerDisabled} onClick={() => void requestRun(false)}>{acting === 'sync' ? 'Queuing…' : 'Sync now'}</Button>
+          <Button type="button" disabled={brokerDisabled} busy={acting === 'sync'} busyLabel="Queuing…" onClick={() => void requestRun(false)}>Sync now</Button>
           {confirmRescan
-            ? <Button type="button" variant="outline" disabled={brokerDisabled} onClick={() => void requestRun(true)}>{acting === 'rescan' ? 'Queuing…' : 'Confirm rescan'}</Button>
-            : <Button type="button" variant="outline" disabled={brokerDisabled} onClick={() => setRescanTarget(connection)}>Rescan all history</Button>}
+            ? <Button type="button" variant="outline" disabled={brokerDisabled} aria-describedby="t212-confirm-rescan" onClick={() => void requestRun(true)}>Confirm rescan</Button>
+            : <Button type="button" variant="outline" disabled={brokerDisabled} busy={acting === 'rescan'} busyLabel="Queuing…" onClick={() => setRescanTarget(connection)}>Rescan all history</Button>}
           <Button type="button" variant="outline" onClick={() => document.getElementById('t212-review-matches')?.scrollIntoView()}>Review matches</Button>
         </div>
-        {confirmRescan && <p className="text-xs text-muted-foreground">Rescan reads history again from the beginning without deleting ledger data or resetting provenance. It does not run while another sync is active.</p>}
-        {failure && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{failure}</p>}
-        {financialRefreshError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{financialRefreshError}</p>}
+        {confirmRescan && <div id="t212-confirm-rescan">
+          <InlineAlert title="Full-history rescan" tone="info">Rescan reads history again from the beginning without deleting ledger data or resetting provenance. It does not run while another sync is active.</InlineAlert>
+        </div>}
+        {failure && <InlineAlert title="Sync request failed" tone="danger" live="assertive">{failure}</InlineAlert>}
+        {financialRefreshError && <InlineAlert title="Portfolio refresh failed" tone="danger" live="assertive">{financialRefreshError}</InlineAlert>}
         {notice && <p role="status" className="text-sm">{notice}</p>}
-        {data && data.runs.length > 0 && <ul aria-label="Latest Trading 212 sync runs" className="max-h-72 space-y-2 overflow-y-auto">
-          {data.runs.slice(0, 20).map(run => <li key={run.id} className="rounded-lg border p-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{run.trigger === 'full_history' ? 'Rescan all history' : run.trigger === 'scheduled' ? 'Daily sync' : 'Sync now'}</span>
-              <Badge variant="outline">{run.status}</Badge>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">{when(run.created_at)} · {counts(run)}</p>
-            {run.error_message && <p className="mt-1 break-words text-xs text-red-700 dark:text-red-300">{run.error_message}</p>}
-          </li>)}
-        </ul>}
+        {data && data.runs.length > 0 && <ScrollArea label="Trading 212 run history" className="max-h-72 overflow-y-auto">
+          <ul aria-label="Latest Trading 212 sync runs" className="space-y-2">
+            {data.runs.slice(0, 20).map(run => <li key={run.id} className={`space-y-1 text-sm ${syncSurface}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{run.trigger === 'full_history' ? 'Rescan all history' : run.trigger === 'scheduled' ? 'Daily sync' : 'Sync now'}</span>
+                <StatusBadge tone={runStatus[run.status].tone}>{runStatus[run.status].label}</StatusBadge>
+              </div>
+              <p className="ds-muted text-xs">{when(run.created_at)} · {counts(run)}</p>
+              {run.error_message && <p className="break-words text-xs text-[color:var(--ds-text-danger)]">{run.error_message}</p>}
+            </li>)}
+          </ul>
+        </ScrollArea>}
         <ReviewMatches accounts={data?.accounts ?? []} batches={data?.review_batches} ledgerEffects={data?.ledger_effects} stale={stale} onApplied={async () => {
           const epoch = getPrivateRequestEpoch();
           await mutate();
           if (current(epoch)) await mutateCache(isImportedFinancialCacheKey);
         }} />
-      </CardContent>
+      </div>
     </Card>
   );
 }
-
-
 
 function ReviewMatches({ accounts, batches, ledgerEffects, stale, onApplied }: {
   accounts: T212SyncAccount[];
@@ -385,9 +399,9 @@ function ReviewMatches({ accounts, batches, ledgerEffects, stale, onApplied }: {
   });
   return (
     <section id="t212-review-matches" aria-label="Trading 212 match review" className="space-y-3">
-      <h3 className="text-sm font-medium">Review matches</h3>
-      <p className="text-xs text-muted-foreground">Ambiguous historical rows stay unresolved until you explicitly choose. Linking keeps recorded amounts unchanged. Select up to 200 decisions for one confirmation; unselected rows remain unresolved.</p>
-      {batches?.map(batch => <p key={batch.id} className="text-xs text-muted-foreground">
+      <Heading level={3}>Review matches</Heading>
+      <p className="ds-muted text-xs">Ambiguous historical rows stay unresolved until you explicitly choose. Linking keeps recorded amounts unchanged. Select up to 200 decisions for one confirmation; unselected rows remain unresolved.</p>
+      {batches?.map(batch => <p key={batch.id} className="ds-muted text-xs">
         Batch {batch.id} · {counts(batch)}
         {Object.keys(batch.skipped_actions).length > 0 && ` · Skipped actions: ${Object.entries(batch.skipped_actions).map(([action, count]) => `${action} (${count})`).join(', ')}`}
       </p>)}
@@ -404,66 +418,65 @@ function ReviewMatches({ accounts, batches, ledgerEffects, stale, onApplied }: {
         }}>Select suggested exact legacy matches</Button>
         <Button type="button" size="sm" variant="outline" disabled={loading || submitting} onClick={() => setRefreshVersion(version => version + 1)}>Refresh review</Button>
       </div>
-      {loading && <p role="status" className="text-sm text-muted-foreground">Loading match evidence…</p>}
-      {!loading && (batches?.length ?? 0) === 0 && <p className="text-sm text-muted-foreground">No pending matches.</p>}
+      {loading && <p role="status" className="ds-muted text-sm">Loading match evidence…</p>}
+      {!loading && (batches?.length ?? 0) === 0 && <p className="ds-muted text-sm">No pending matches.</p>}
       {items.map(item => {
         const key = reviewKey(item);
         const choice = draft.decisions[key];
         const candidate = selectedCandidate(item, draft);
         const account = accounts.find(account => account.id === item.account_id);
-        return <article key={key} className="space-y-3 rounded-lg border p-3">
+        const eligible = item.candidates.filter(entry => canMatch(item, entry, draft, accounts));
+        return <article key={key} className={`space-y-3 ${syncSurface}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-medium">{item.raw_action} · {item.kind}</p>
-            <Badge variant="outline">{item.source === 'trading212_api' ? 'API report' : 'CSV import'}</Badge>
+            <Heading level={4}>{item.raw_action} · {item.kind}</Heading>
+            <StatusBadge>{item.source === 'trading212_api' ? 'API report' : 'CSV import'}</StatusBadge>
           </div>
-          <p className="text-xs text-muted-foreground">{item.reason}{item.raw_id ? ` · Broker ID ${item.raw_id}` : ' · No broker ID'}</p>
-          {item.account_locked || item.account_id ? <p className="text-xs text-muted-foreground">Statement account: {account ? tradingAccountLabel(account) : item.account_id ?? 'Unassigned'}</p>
-            : <div className="max-w-sm space-y-2">
-              <Label htmlFor={`t212-review-account-${key}`}>Account for this statement batch</Label>
-              <Select value={reviewAccount(item, draft) ?? 'unassigned'} disabled={disabled} onValueChange={value => setDraft(current => retainReviewDraft({
-                ...current, accounts: { ...current.accounts, [item.batch_id]: value === 'unassigned' ? '' : value },
-              }, items, accounts))}>
-                <SelectTrigger id={`t212-review-account-${key}`}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unassigned">Unassigned — keep unknown ownership</SelectItem>
-                  {accounts.filter(account => item.allowed_account_ids.includes(account.id)).map(account => <SelectItem key={account.id} value={account.id}>{tradingAccountLabel(account)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+          <p className="ds-muted text-xs">{item.reason}{item.raw_id ? ` · Broker ID ${item.raw_id}` : ' · No broker ID'}</p>
+          {item.account_locked || item.account_id ? <p className="ds-muted text-xs">Statement account: {account ? tradingAccountLabel(account) : item.account_id ?? 'Unassigned'}</p>
+            : <div className="max-w-sm">
+              <Field id={`t212-review-account-${key}`} label="Account for this statement batch">
+                <Select value={reviewAccount(item, draft) ?? 'unassigned'} disabled={disabled}
+                  options={[
+                    { value: 'unassigned', label: 'Unassigned — keep unknown ownership' },
+                    ...accounts.filter(account => item.allowed_account_ids.includes(account.id))
+                      .map(account => ({ value: account.id, label: tradingAccountLabel(account) })),
+                  ]}
+                  onValueChange={value => setDraft(current => retainReviewDraft({
+                    ...current, accounts: { ...current.accounts, [item.batch_id]: value === 'unassigned' ? '' : value },
+                  }, items, accounts))} />
+              </Field>
             </div>}
           <div className="grid gap-3 md:grid-cols-2">
             <ValueList title="Incoming native values" values={item.native} />
-            {!candidate ? <p className="text-xs text-muted-foreground">Select a candidate to see recorded evidence.</p>
+            {!candidate ? <p className="ds-muted text-xs">Select a candidate to see recorded evidence.</p>
               : candidate.native_source === 'ledger_reconstruction'
                 ? <ValueList title="Reconstructed from ledger — no original observation" values={candidate.native} />
                 : <div className="space-y-2">{candidate.native.map((observation, index) =>
                   <ValueList key={index} title={`Original broker observation ${index + 1}${observation.raw_id ? ` · ${observation.raw_id}` : ''}${observation.kept_recorded_values ? ' — correction linked without changing recorded amounts' : ''}`} values={observation.native} />
                 )}</div>}
           </div>
-          {item.candidates.length > 0 && <div className="space-y-2">
-            {item.candidates.filter(entry => canMatch(item, entry, draft, accounts)).map(entry => {
+          {eligible.length > 0 && <Fieldset legend="Eligible recorded transactions" disabled={disabled}>
+            {eligible.map(entry => {
               const recorded = accounts.find(account => account.id === entry.account_id);
-              return <label key={`${entry.ledger_id}:${entry.evidence_version}`} className="flex items-start gap-2 text-sm">
-              <input type="radio" name={`candidate-${key}`} className="mt-1" disabled={disabled} checked={candidate === entry} onChange={() => setDraft(current => chooseReview(item, current, entry))} />
-              <span>Same transaction — keep recorded amounts. <CandidateLabel candidate={entry} /> · {entry.account_id ? `Recorded account ${recorded ? tradingAccountLabel(recorded) : entry.account_id}` : 'Recorded account unknown'}</span>
-            </label>;
+              return <Radio key={`${entry.ledger_id}:${entry.evidence_version}`} name={`candidate-${key}`} checked={candidate === entry}
+                onChange={() => setDraft(current => chooseReview(item, current, entry))}
+                label={<>Same transaction — keep recorded amounts. <CandidateLabel candidate={entry} /> · {entry.account_id ? `Recorded account ${recorded ? tradingAccountLabel(recorded) : entry.account_id}` : 'Recorded account unknown'}</>} />;
             })}
-          </div>}
-          {candidate && <details className="text-xs">
-            <summary className="cursor-pointer">Compare saved accounting values</summary>
-            <div className="mt-2 grid gap-3 md:grid-cols-2">
+          </Fieldset>}
+          {candidate && <Disclosure label="Compare saved accounting values">
+            <div className="grid gap-3 md:grid-cols-2">
               <ValueList title="Incoming accounting" values={(item.normalized.event as { value?: Record<string, unknown> } | undefined)?.value ?? {}} />
               <ValueList title="Recorded accounting" values={(candidate.recorded.value as Record<string, unknown> | undefined) ?? {}} />
             </div>
-          </details>}
-          {candidate?.values_differ && <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" disabled={disabled} checked={choice?.action === 'match_existing' && choice.accept_recorded_values} onChange={event => {
+          </Disclosure>}
+          {candidate?.values_differ && <Checkbox disabled={disabled} checked={choice?.action === 'match_existing' && choice.accept_recorded_values}
+            label="Keep the recorded amounts. Linking does not overwrite fees, withholding, or other recorded values."
+            onChange={event => {
               const checked = event.currentTarget.checked;
               setDraft(current => chooseReview(item, current, candidate, checked));
-            }} />
-            <span>Keep the recorded amounts. Linking does not overwrite fees, withholding, or other recorded values.</span>
-          </label>}
+            }} />}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={disabled} variant={choice?.action === 'import_new' ? 'default' : 'outline'} onClick={() => setDraft(current => chooseReview(item, current))}>Separate transaction</Button>
+            <Button type="button" size="sm" disabled={disabled} variant={choice?.action === 'import_new' ? 'solid' : 'outline'} aria-pressed={choice?.action === 'import_new'} onClick={() => setDraft(current => chooseReview(item, current))}>Separate transaction</Button>
             <Button type="button" size="sm" disabled={disabled} variant="outline" onClick={() => setDraft(current => {
               const decisions = { ...current.decisions };
               delete decisions[key];
@@ -473,21 +486,29 @@ function ReviewMatches({ accounts, batches, ledgerEffects, stale, onApplied }: {
         </article>;
       })}
       {Object.entries(nextCursors).map(([batchId, cursor]) => <Button key={batchId} type="button" variant="outline" disabled={disabled} onClick={() => void loadMore(batchId, cursor)}>Load more matches · {batchId}</Button>)}
-      {failure && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{failure}</p>}
-      {acknowledgmentMissing && <p role="status" className="text-xs text-muted-foreground">A selected match has different recorded values. Check its acknowledgment before submitting, or leave it unresolved.</p>}
-      {selectedCount > 200 && <p role="alert" className="text-sm">Select at most 200 decisions per confirmation.</p>}
-      <Button type="button" disabled={disabled || selectedCount === 0 || selectedCount > 200 || acknowledgmentMissing} onClick={() => void submit()}>{submitting ? 'Saving decisions…' : `Submit ${selectedCount || ''} explicit decisions`}</Button>
+      {failure && <InlineAlert title="Review request failed" tone="danger" live="assertive">{failure}</InlineAlert>}
+      {acknowledgmentMissing && <p role="status" className="ds-muted text-xs">A selected match has different recorded values. Check its acknowledgment before submitting, or leave it unresolved.</p>}
+      {selectedCount > 200 && <InlineAlert title="Select at most 200 decisions per confirmation." tone="warning" live="assertive" />}
+      <Button type="button" disabled={disabled || selectedCount === 0 || selectedCount > 200 || acknowledgmentMissing}
+        busy={submitting} busyLabel="Saving decisions…" onClick={() => void submit()}>{selectedCount ? `Submit ${selectedCount} explicit decisions` : 'Submit explicit decisions'}</Button>
     </section>
   );
 }
 
+const amountFields: Record<string, true> = {
+  amount: true, total: true, unit_price: true, settlement_unit_price: true,
+  from_amount: true, to_amount: true, fee: true, fees: true, withholding: true, withholding_tax: true,
+  eur_amount: true, eur_avg_price_per_unit: true, eur_dividend_per_share: true, eur_fees: true,
+};
+
 function ValueList({ title, values }: { title: string; values: Record<string, unknown> }) {
-  const entries = Object.entries(values).filter(([key]) => key !== 'version');
-  return <div className="space-y-1 text-xs">
-    <p className="font-medium">{title}</p>
-    {entries.length === 0 ? <p className="text-muted-foreground">No values</p> : <dl>
-      {entries.map(([key, value]) => <div key={key} className="flex justify-between gap-3"><dt className="text-muted-foreground">{key}</dt><dd className="break-all text-right">{value === null || value === undefined ? '—' : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value)}</dd></div>)}
-    </dl>}
+  const rows = Object.entries(values).filter(([key]) => key !== 'version').map(([key, value]) => {
+    const display = value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return { id: key, term: key, value: amountFields[key] === true && display !== undefined ? <Amount value={display} /> : display };
+  });
+  return <div className="space-y-1">
+    <Heading level={5}>{title}</Heading>
+    {rows.length === 0 ? <p className="ds-muted text-xs">No values</p> : <MetadataList rows={rows} compact />}
   </div>;
 }
 function CandidateLabel({ candidate }: { candidate: T212ReviewCandidate }) {

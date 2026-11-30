@@ -1,6 +1,7 @@
 .dockerignore
 npm-debug.log
-node_modules
+**/node_modules
+**/dev-dist
 core/target
 core/input
 core/output

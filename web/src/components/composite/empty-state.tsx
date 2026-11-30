@@ -1,4 +1,4 @@
-import { Card, CardContent } from '@/components/ui/card'
+import { EmptyState as EmptyNotice } from '@doughbox/design-system'
 import useAuth from '@/hooks/useAuth'
 
 export enum EmptyStateVariants {
@@ -40,16 +40,13 @@ const EmptyState = ({ variant = EmptyStateVariants.Default, docker = false }: Em
   }[variant]
 
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-3 p-6">
-        <p>{copy.text}</p>
-        {copy.cli && (
-          <code className="w-fit max-w-full rounded-md bg-primary px-2.5 py-1 font-mono text-xs text-primary-foreground break-all">
-            {copy.cli}
-          </code>
-        )}
-      </CardContent>
-    </Card>
+    <EmptyNotice title="No data yet" action={copy.cli && (
+      <code className="block max-w-full rounded-md bg-muted px-3 py-2 break-all">
+        {copy.cli}
+      </code>
+    )}>
+      {copy.text}
+    </EmptyNotice>
   )
 }
 

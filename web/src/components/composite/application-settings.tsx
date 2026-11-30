@@ -6,21 +6,18 @@ import { BASE_URL, fetcher, sendMutateRequest } from '@/lib/http';
 import useAuth from '@/hooks/useAuth';
 import { PriceStatus } from '@/components/composite/price-status';
 import { DataImportStatusPanel } from '@/components/composite/data-import-status';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Button, Card, Field, Heading, InlineAlert, MetadataList, Select, StatusBadge, Switch, TextInput, TimeField } from '@doughbox/design-system';
 
 const reportStatuses: Record<string, string> = { not_run: 'Not run', running: 'Running', succeeded: 'Succeeded', failed: 'Failed' };
-const logLevels: Record<string, string> = { ERROR: 'Errors only', WARN: 'Warnings and errors', INFO: 'Normal', DEBUG: 'Debug', TRACE: 'Detailed trace' };
+const logLevels = [
+  { value: 'ERROR', label: 'Errors only' }, { value: 'WARN', label: 'Warnings and errors' },
+  { value: 'INFO', label: 'Normal' }, { value: 'DEBUG', label: 'Debug' }, { value: 'TRACE', label: 'Detailed trace' },
+];
 type Feedback = { error: boolean; message: string };
 
 const TelegramStatusBadge = ({ isSet }: { isSet: boolean }) => {
   const Icon = isSet ? CheckCircleIcon : CircleDashedIcon;
-  return <Badge variant="outline"><Icon aria-hidden="true" />{isSet ? 'Set' : 'Not set'}</Badge>;
+  return <StatusBadge tone={isSet ? 'success' : 'neutral'} icon={<Icon />}>{isSet ? 'Set' : 'Not set'}</StatusBadge>;
 };
 
 export const ApplicationSettingsPanel = () => {
@@ -67,53 +64,56 @@ export const ApplicationSettingsPanel = () => {
     }
   };
 
-  return <Card>
-    <CardHeader><CardTitle>Notification settings</CardTitle></CardHeader>
-    <CardContent className="space-y-5">
+  return <Card className="space-y-4">
+    <Heading>Notification settings</Heading>
+    <div className="space-y-5">
       {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading settings…</p>}
-      {error && <div role="alert" className="space-y-2 text-sm">
+      {error && <InlineAlert title="Notification settings unavailable" tone="warning" live="assertive">
         <p>{data ? 'Settings could not be refreshed. Last loaded values are shown.' : 'Notification settings could not be loaded.'}</p>
-        <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void mutate().catch(() => setFeedback({ error: true, message: 'Settings are still unavailable.' }))}>Retry settings</Button>
-      </div>}
+        <Button className="mt-2" variant="outline" tone="secondary" disabled={busy !== null} onClick={() => void mutate().catch(() => setFeedback({ error: true, message: 'Settings are still unavailable.' }))}>Retry settings</Button>
+      </InlineAlert>}
       {data && <>
         <div className="flex flex-wrap items-center gap-3 text-sm"><span>Instance Telegram bot</span><TelegramStatusBadge isSet={data.telegram_token_set} /></div>
         <p className="text-sm text-muted-foreground">Your chat destination is private to your account. Trading proposal alerts use it immediately; daily portfolio reports follow your schedule below. An administrator must configure the instance bot token before notifications can send.</p>
         <form onSubmit={event => void save(event, 'destination')} aria-label="Telegram notification destination" className="space-y-3">
-          <div className="max-w-sm space-y-2">
-            <Label htmlFor="telegram-chat-id">Your Telegram chat ID</Label>
-            <Input id="telegram-chat-id" value={destination} maxLength={64} autoComplete="off" disabled={busy !== null || !!error} onChange={event => setDestinationDraft(event.target.value)} aria-describedby="telegram-destination-help" />
-            <p id="telegram-destination-help" className="text-xs text-muted-foreground">Leave blank and save to disconnect. No other account's destination is used as a fallback.</p>
+          <div className="max-w-sm">
+            <Field label="Your Telegram chat ID" hint="Leave blank and save to disconnect. No other account's destination is used as a fallback.">
+              <TextInput value={destination} maxLength={64} autoComplete="off" disabled={busy !== null || !!error} onChange={event => setDestinationDraft(event.currentTarget.value)} />
+            </Field>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy !== null || !!error || !destinationChanged}>{busy === 'destination' ? 'Saving…' : 'Save destination'}</Button>
-            {destinationDraft !== null && <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setDestinationDraft(null)}>Discard destination changes</Button>}
+            <Button type="submit" busy={busy === 'destination'} busyLabel="Saving…" disabled={busy !== null || !!error || !destinationChanged}>Save destination</Button>
+            {destinationDraft !== null && <Button variant="outline" tone="secondary" disabled={busy !== null} onClick={() => setDestinationDraft(null)}>Discard destination changes</Button>}
           </div>
         </form>
-        {(!data.telegram_token_set || !data.telegram_chat_id) && <p role="status" className="text-sm text-muted-foreground">Notifications are unconfigured. You can save a schedule now, but nothing will send until both the bot and your destination are configured.</p>}
+        {(!data.telegram_token_set || !data.telegram_chat_id) && <InlineAlert title="Notifications are unconfigured">
+          You can save a schedule now, but nothing will send until both the bot and your destination are configured.
+        </InlineAlert>}
         {schedule && <form onSubmit={event => void save(event, 'schedule')} aria-label="Telegram daily report schedule" className="space-y-4 border-t pt-4">
-          <div className="flex items-center gap-3">
-            <Switch id="telegram-schedule-enabled" checked={schedule.enabled} disabled={busy !== null || !!error} onCheckedChange={enabled => setScheduleDraft({ enabled, send_time_utc: schedule.send_time_utc })} />
-            <Label htmlFor="telegram-schedule-enabled">Daily portfolio reports</Label>
+          <Switch label="Daily portfolio reports" checked={schedule.enabled} disabled={busy !== null || !!error}
+            onChange={event => setScheduleDraft({ enabled: event.currentTarget.checked, send_time_utc: schedule.send_time_utc })} />
+          <div className="max-w-sm">
+            <Field label="Daily send time (UTC)" required
+              hint="Runs daily in UTC while the API is running. Changes apply without restart. Missed reports coalesce into one send; existing external cron jobs are unaffected.">
+              <TimeField step={60} value={schedule.send_time_utc} disabled={busy !== null || !!error}
+                onChange={event => setScheduleDraft({ enabled: schedule.enabled, send_time_utc: event.currentTarget.value })} />
+            </Field>
           </div>
-          <div className="max-w-56 space-y-2">
-            <Label htmlFor="telegram-schedule-time">Daily send time (UTC)</Label>
-            <Input id="telegram-schedule-time" type="time" step={60} required value={schedule.send_time_utc} disabled={busy !== null || !!error} onChange={event => setScheduleDraft({ enabled: schedule.enabled, send_time_utc: event.target.value })} />
-          </div>
-          <p className="text-xs text-muted-foreground">Runs daily in UTC while the API is running. Changes apply without restart. Missed reports coalesce into one send; existing external cron jobs are unaffected.</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy !== null || !!error || !scheduleChanged}>{busy === 'schedule' ? 'Saving…' : 'Save report schedule'}</Button>
-            {scheduleDraft !== null && <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setScheduleDraft(null)}>Discard schedule changes</Button>}
+            <Button type="submit" busy={busy === 'schedule'} busyLabel="Saving…" disabled={busy !== null || !!error || !scheduleChanged}>Save report schedule</Button>
+            {scheduleDraft !== null && <Button variant="outline" tone="secondary" disabled={busy !== null} onClick={() => setScheduleDraft(null)}>Discard schedule changes</Button>}
           </div>
         </form>}
-        <dl className="space-y-2 text-sm">
-          <div><dt className="text-muted-foreground">Next report (UTC)</dt><dd>{data.telegram_schedule.next_report_at ? new Date(String(data.telegram_schedule.next_report_at)).toLocaleString(undefined, { timeZone: 'UTC' }) : 'Not scheduled'}</dd></div>
-          <div><dt className="text-muted-foreground">Last sent (UTC)</dt><dd>{data.telegram_schedule.last_sent_at ? new Date(String(data.telegram_schedule.last_sent_at)).toLocaleString(undefined, { timeZone: 'UTC' }) : 'Never'}</dd></div>
-          <div><dt className="text-muted-foreground">Last report status</dt><dd>{reportStatuses[data.telegram_schedule.last_status] ?? data.telegram_schedule.last_status}</dd></div>
-          {data.telegram_schedule.last_error && <div className="break-words"><dt>Last report error</dt><dd>{data.telegram_schedule.last_error}</dd></div>}
-        </dl>
+        <MetadataList rows={[
+          { id: 'next', term: 'Next report (UTC)', value: data.telegram_schedule.next_report_at ? new Date(String(data.telegram_schedule.next_report_at)).toLocaleString(undefined, { timeZone: 'UTC' }) : 'Not scheduled' },
+          { id: 'last', term: 'Last sent (UTC)', value: data.telegram_schedule.last_sent_at ? new Date(String(data.telegram_schedule.last_sent_at)).toLocaleString(undefined, { timeZone: 'UTC' }) : 'Never' },
+          { id: 'status', term: 'Last report status', value: reportStatuses[data.telegram_schedule.last_status] ?? data.telegram_schedule.last_status },
+          ...(data.telegram_schedule.last_error ? [{ id: 'error', term: 'Last report error', value: data.telegram_schedule.last_error }] : []),
+        ]} />
       </>}
-      {feedback && <p role={feedback.error ? 'alert' : 'status'} className="break-words text-sm">{feedback.message}</p>}
-    </CardContent>
+      {feedback && <InlineAlert title={feedback.error ? 'Settings not saved' : 'Settings saved'}
+        tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'}>{feedback.message}</InlineAlert>}
+    </div>
   </Card>;
 };
 
@@ -141,24 +141,29 @@ const InstanceControls = () => {
     } finally { submitting.current = false; setBusy(false); }
   };
   return <section aria-label="Instance controls" className="space-y-6">
-    <Card>
-      <CardHeader><CardTitle>Instance settings</CardTitle></CardHeader>
-      <CardContent className="space-y-4">
+    <Card className="space-y-4">
+      <Heading>Instance settings</Heading>
+      <div className="space-y-4">
         <p className="text-sm text-muted-foreground">These administrator controls affect the shared instance. They do not grant access to another account's portfolio.</p>
         {!data && !error && <p role="status">Loading instance settings…</p>}
-        {error && <div role="alert" className="space-y-2"><p>Instance settings could not be loaded or refreshed.</p><Button type="button" variant="outline" disabled={busy} onClick={() => void mutate().catch(() => setFeedback({ error: true, message: 'Instance settings are still unavailable.' }))}>Retry instance settings</Button></div>}
+        {error && <InlineAlert title="Instance settings unavailable" tone="warning" live="assertive">
+          <p>Instance settings could not be loaded or refreshed.</p>
+          <Button className="mt-2" variant="outline" tone="secondary" disabled={busy} onClick={() => void mutate().catch(() => setFeedback({ error: true, message: 'Instance settings are still unavailable.' }))}>Retry instance settings</Button>
+        </InlineAlert>}
         {data && <form onSubmit={event => void save(event)} aria-label="Instance log settings" className="space-y-4">
-          <div className="max-w-sm space-y-2">
-            <Label htmlFor="application-log-level">Log verbosity</Label>
-            <Select value={draft ?? data.log_level} onValueChange={setDraft} disabled={busy || !!error}>
-              <SelectTrigger id="application-log-level"><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(logLevels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
-            </Select>
+          <div className="max-w-sm">
+            <Field label="Log verbosity">
+              <Select options={logLevels} value={draft ?? data.log_level} onValueChange={setDraft} disabled={busy || !!error} />
+            </Field>
           </div>
-          <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy || !!error || draft === null || draft === data.log_level}>{busy ? 'Saving…' : 'Save instance settings'}</Button>{draft !== null && <Button type="button" variant="outline" disabled={busy} onClick={() => setDraft(null)}>Discard changes</Button>}</div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" busy={busy} busyLabel="Saving…" disabled={!!error || draft === null || draft === data.log_level}>Save instance settings</Button>
+            {draft !== null && <Button variant="outline" tone="secondary" disabled={busy} onClick={() => setDraft(null)}>Discard changes</Button>}
+          </div>
         </form>}
-        {feedback && <p role={feedback.error ? 'alert' : 'status'} className="break-words text-sm">{feedback.message}</p>}
-      </CardContent>
+        {feedback && <InlineAlert title={feedback.error ? 'Settings not saved' : 'Settings saved'}
+          tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'}>{feedback.message}</InlineAlert>}
+      </div>
     </Card>
     <PriceStatus controls />
     <DataImportStatusPanel />
