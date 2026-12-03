@@ -19,7 +19,7 @@ pub(crate) fn batch_from_row(r:&Row)->anyhow::Result<T212ImportBatchSummary> {
 
 /// A management read is SQL-only, including unavailable/key-disabled states.
 pub(crate) async fn status(user_id:&UserId,db:&Client)->anyhow::Result<T212SyncStatus> {
-    let connection=db.query_opt("SELECT environment,credentials IS NOT NULL AS configured,account FROM trading_connection WHERE user_id=$1",&[&user_id.as_str()]).await?;
+    let connection=db.query_opt("SELECT generation,environment,credentials IS NOT NULL AS configured,account FROM trading_connection WHERE user_id=$1",&[&user_id.as_str()]).await?;
     let accounts=db.query("SELECT * FROM t212_sync_account WHERE user_id=$1 ORDER BY broker_account_id,id",&[&user_id.as_str()]).await?.into_iter().map(|r|T212SyncAccount{id:r.get("id"),environment:r.get("environment"),broker_account_id:r.get("broker_account_id"),currency:r.get("currency"),schedule_enabled:r.get("schedule_enabled"),next_run_at:r.get("next_run_at"),backfill_cursor:r.get("backfill_cursor"),backfill_complete:r.get("backfill_complete"),synced_through:r.get("synced_through"),last_success_at:r.get("last_success_at")}).collect::<Vec<_>>();
     let broker_id=connection.as_ref().and_then(|r|r.get::<_,Option<Value>>("account")).and_then(|v|v.get("id").and_then(Value::as_str).map(str::to_owned));
     let environment=connection.as_ref().and_then(|r|r.get::<_,Option<String>>("environment"));
@@ -30,19 +30,32 @@ pub(crate) async fn status(user_id:&UserId,db:&Client)->anyhow::Result<T212SyncS
         else if provider::check_master_key().is_err() {Some("The server Trading 212 encryption key is unavailable. Existing staged activity can still be reviewed.".into())} else {None};
     let runs=db.query("SELECT * FROM t212_sync_run WHERE user_id=$1 AND (status IN ('queued','running','waiting','needs_review') OR id IN (SELECT id FROM t212_sync_run WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 20)) ORDER BY created_at DESC,id DESC",&[&user_id.as_str()]).await?.iter().map(run_from_row).collect();
     let review_batches=db.query("SELECT * FROM t212_import_batch WHERE user_id=$1 AND status='needs_review' ORDER BY created_at,id",&[&user_id.as_str()]).await?.iter().map(batch_from_row).collect::<anyhow::Result<Vec<_>>>()?;
-    Ok(T212SyncStatus{available:unavailable_reason.is_none(),unavailable_reason,current_account_id,accounts,runs,review_batches})
+    let connection_generation=current_account_id.as_ref().and(connection.as_ref()).map(|r| r.get("generation"));
+    let ledger_effects=db.query_one("SELECT COALESCE(sum(inserted_count::bigint + matched_count),0)::text FROM t212_import_batch WHERE user_id=$1",&[&user_id.as_str()]).await?.get(0);
+    Ok(T212SyncStatus{available:unavailable_reason.is_none(),unavailable_reason,current_account_id,connection_generation,ledger_effects,accounts,runs,review_batches})
 }
 
 pub(super) async fn current_connection(user_id:&UserId,tx:&Transaction<'_>)->anyhow::Result<Row> {
     trading212_import::lock_owner(user_id,tx).await?;
-    provider::check_master_key().map_err(|_|unavailable())?;
-    tx.query_opt("SELECT c.*,a.id AS sync_account_id FROM trading_connection c JOIN t212_sync_account a ON a.user_id=c.user_id AND a.broker_account_id=c.account->>'id' AND a.environment=c.environment WHERE c.user_id=$1 AND c.environment IN ('demo','live') AND c.credentials IS NOT NULL FOR UPDATE OF c",&[&user_id.as_str()]).await?.ok_or_else(unavailable)
+    connection_for_locked_owner(user_id,tx).await
 }
 
-pub(crate) async fn save_schedule(user_id:&UserId,enabled:bool)->anyhow::Result<T212SyncStatus> {
+async fn connection_for_locked_owner(user_id:&UserId,tx:&Transaction<'_>)->anyhow::Result<Row> {
+    provider::check_master_key().map_err(|_|unavailable())?;
+    tx.query_opt("SELECT c.generation,c.environment,c.account,c.credentials,a.id AS sync_account_id FROM trading_connection c JOIN t212_sync_account a ON a.user_id=c.user_id AND a.broker_account_id=c.account->>'id' AND a.environment=c.environment WHERE c.user_id=$1 AND c.environment IN ('demo','live') AND c.credentials IS NOT NULL FOR UPDATE OF c",&[&user_id.as_str()]).await?.ok_or_else(unavailable)
+}
+
+fn check_displayed_connection(connection:&Row,account_id:&str,generation:&str)->anyhow::Result<()> {
+    ensure!(connection.get::<_,&str>("sync_account_id")==account_id && connection.get::<_,&str>("generation")==generation,
+        T212SyncError{code:"TradingSyncConnectionChanged",message:"The displayed Trading 212 connection has changed. Refresh before trying again."});
+    Ok(())
+}
+
+pub(crate) async fn save_schedule(user_id:&UserId,account_id:&str,generation:&str,enabled:bool)->anyhow::Result<T212SyncStatus> {
     let mut db=db_client().await?;let tx=db.transaction().await?;
-    let connection=current_connection(user_id,&tx).await?;let account:String=connection.get("sync_account_id");
-    tx.execute("UPDATE t212_sync_account SET next_run_at=CASE WHEN NOT $3 THEN NULL WHEN NOT schedule_enabled THEN clock_timestamp() ELSE next_run_at END,schedule_enabled=$3 WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&account,&enabled]).await?;
+    let connection=current_connection(user_id,&tx).await?;
+    check_displayed_connection(&connection,account_id,generation)?;
+    tx.execute("UPDATE t212_sync_account SET next_run_at=CASE WHEN NOT $3 THEN NULL WHEN NOT schedule_enabled THEN clock_timestamp() ELSE next_run_at END,schedule_enabled=$3 WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&account_id,&enabled]).await?;
     tx.commit().await?;status(user_id,&db).await
 }
 
@@ -62,10 +75,11 @@ async fn enqueue_on(user_id:&UserId,tx:&Transaction<'_>,account:&Row,generation:
     Ok(tx.query_one("INSERT INTO t212_sync_run(user_id,id,account_id,connection_generation,trigger,range_from,range_to,cursor,created_at,next_attempt_at) VALUES($1,$2,$3,$4,$5,$6,$7,$6,$7,$7) RETURNING *",&[&user_id.as_str(),&id,&account_id,&generation,&trigger,&from,&at]).await?)
 }
 
-pub(crate) async fn request_run(user_id:&UserId,full_history:bool)->anyhow::Result<T212SyncRunResponse> {
+pub(crate) async fn request_run(user_id:&UserId,account_id:&str,generation:&str,full_history:bool)->anyhow::Result<T212SyncRunResponse> {
     let mut db=db_client().await?;let tx=db.transaction().await?;let connection=current_connection(user_id,&tx).await?;
-    let account=tx.query_one("SELECT * FROM t212_sync_account WHERE user_id=$1 AND id=$2 FOR UPDATE",&[&user_id.as_str(),&connection.get::<_,String>("sync_account_id")]).await?;
-    let run=enqueue_on(user_id,&tx,&account,&connection.get::<_,String>("generation"),if full_history {"full_history"} else {"sync_now"},now()).await?;
+    check_displayed_connection(&connection,account_id,generation)?;
+    let account=tx.query_one("SELECT * FROM t212_sync_account WHERE user_id=$1 AND id=$2 FOR UPDATE",&[&user_id.as_str(),&account_id]).await?;
+    let run=enqueue_on(user_id,&tx,&account,generation,if full_history {"full_history"} else {"sync_now"},now()).await?;
     tx.commit().await?;Ok(T212SyncRunResponse{run:run_from_row(&run),status:status(user_id,&db).await?})
 }
 
@@ -74,7 +88,10 @@ pub(super) async fn schedule_due(db:&mut Client,at:DateTime<Utc>)->anyhow::Resul
     for row in due {
         let user=UserId::from_database(row.get("user_id"));let account_id:String=row.get("id");
         let tx=db.transaction().await?;
-        let connection=match current_connection(&user,&tx).await {Ok(c)=>c,Err(_)=>continue};
+        // Do not queue behind another owner's import, or behind another replica
+        // claiming this same owner. Its existing deadline remains due next tick.
+        if tx.query_opt("SELECT 1 FROM auth_users WHERE id=$1 AND status='active' AND username IS NOT NULL AND password_hash IS NOT NULL AND totp_secret_encrypted IS NOT NULL FOR UPDATE SKIP LOCKED",&[&user.as_str()]).await?.is_none(){continue;}
+        let connection=match connection_for_locked_owner(&user,&tx).await {Ok(c)=>c,Err(_)=>continue};
         if connection.get::<_,String>("sync_account_id")!=account_id {continue;}
         let account=tx.query_one("SELECT * FROM t212_sync_account WHERE user_id=$1 AND id=$2 FOR UPDATE",&[&user.as_str(),&account_id]).await?;
         if !account.get::<_,bool>("schedule_enabled") || account.get::<_,Option<DateTime<Utc>>>("next_run_at").is_none_or(|d|d>at) {continue;}
@@ -96,6 +113,7 @@ pub(super) struct Step {
     pub credentials:String,
     pub account:Value,
     pub requested_at:Option<DateTime<Utc>>,
+    pub prior_report_ids:Option<Vec<String>>,
 }
 
 pub(super) async fn claim_step(user_id:&UserId,account_id:&str,db:&mut Client)->anyhow::Result<Option<Step>> {
@@ -114,12 +132,12 @@ pub(super) async fn claim_step(user_id:&UserId,account_id:&str,db:&mut Client)->
         let mut pending:Vec<(DateTime<Utc>,DateTime<Utc>)>=serde_json::from_value(run.get("pending_intervals"))?;
         let to=if !pending.is_empty(){let (left,right)=pending.remove(0);ensure!(left==from,"Sync split coverage is not consecutive");right}
             else {(from+TimeDelta::days(365)).min(run.get("range_to"))};
-        run=tx.query_one("UPDATE t212_sync_run SET report_from=$3,report_to=$4,pending_intervals=$5,phase='request_report',report_id=NULL,report_requested_at=NULL WHERE user_id=$1 AND id=$2 RETURNING *",&[&user_id.as_str(),&run.get::<_,String>("id"),&from,&to,&serde_json::to_value(pending)?]).await?;
+        run=tx.query_one("UPDATE t212_sync_run SET report_from=$3,report_to=$4,pending_intervals=$5,phase='request_report',report_id=NULL,report_requested_at=NULL,prior_report_ids=NULL WHERE user_id=$1 AND id=$2 RETURNING *",&[&user_id.as_str(),&run.get::<_,String>("id"),&from,&to,&serde_json::to_value(pending)?]).await?;
     }
     let requested_at=run.get("report_requested_at");
     let run=tx.query_one("UPDATE t212_sync_run SET status='running',started_at=COALESCE(started_at,clock_timestamp()),error_code=NULL,error_message=NULL WHERE user_id=$1 AND id=$2 RETURNING *",&[&user_id.as_str(),&run.get::<_,String>("id")]).await?;
     tx.commit().await?;
-    Ok(Some(Step{run:run_from_row(&run),generation,environment:connection.get("environment"),credentials:connection.get("credentials"),account:connection.get("account"),requested_at}))
+    Ok(Some(Step{run:run_from_row(&run),generation,environment:connection.get("environment"),credentials:connection.get("credentials"),account:connection.get("account"),requested_at,prior_report_ids:run.get("prior_report_ids")}))
 }
 
 /// Metadata writes share the worker's lock-owning client and current-generation
@@ -148,7 +166,7 @@ pub(super) async fn fail(user_id:&UserId,db:&mut Client,step:&Step,code:&str,mes
 
 pub(super) async fn switch_to_history(user_id:&UserId,db:&mut Client,step:&Step)->anyhow::Result<()> {
     let tx=step_transaction(user_id,db,step).await?;
-    tx.execute("UPDATE t212_sync_run SET phase='history_orders',status='queued',report_id=NULL,report_to=range_to,pending_intervals='[]',report_requested_at=NULL,error_code=NULL,error_message=NULL,next_attempt_at=clock_timestamp() WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&step.run.id]).await?;
+    tx.execute("UPDATE t212_sync_run SET phase='history_orders',status='queued',report_id=NULL,report_to=range_to,pending_intervals='[]',report_requested_at=NULL,prior_report_ids=NULL,error_code=NULL,error_message=NULL,next_attempt_at=clock_timestamp() WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&step.run.id]).await?;
     tx.commit().await?;Ok(())
 }
 
@@ -177,6 +195,6 @@ pub(super) async fn split(user_id:&UserId,db:&mut Client,step:&Step,min_seconds:
     let tx=step_transaction(user_id,db,step).await?;
     let row=tx.query_one("SELECT pending_intervals FROM t212_sync_run WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&step.run.id]).await?;
     let mut pending:Vec<(DateTime<Utc>,DateTime<Utc>)>=serde_json::from_value(row.get(0))?;pending.insert(0,(middle,to));
-    tx.execute("UPDATE t212_sync_run SET phase='request_report',status='queued',report_from=$3,report_to=$4,report_id=NULL,report_requested_at=NULL,pending_intervals=$5,next_attempt_at=clock_timestamp(),error_code=NULL,error_message=NULL WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&step.run.id,&from,&middle,&serde_json::to_value(pending)?]).await?;
+    tx.execute("UPDATE t212_sync_run SET phase='request_report',status='queued',report_from=$3,report_to=$4,report_id=NULL,report_requested_at=NULL,prior_report_ids=NULL,pending_intervals=$5,next_attempt_at=clock_timestamp(),error_code=NULL,error_message=NULL WHERE user_id=$1 AND id=$2",&[&user_id.as_str(),&step.run.id,&from,&middle,&serde_json::to_value(pending)?]).await?;
     tx.commit().await?;Ok(true)
 }

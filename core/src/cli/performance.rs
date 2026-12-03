@@ -60,7 +60,7 @@ pub async fn performance(user_id: &UserId) -> anyhow::Result<()> {
             .collect_vec();
 
     let table_merged_pl = Table::new(&merged_positions_with_cli_formatting).to_string();
-    println!("{}", &table_merged_pl);
+    println!("{table_merged_pl}");
     println!(
         "Economic EUR P&L includes fees and recorded gross dividends (signed corrections); \
          realized is trading-only. Return uses cumulative gross purchase spend. \

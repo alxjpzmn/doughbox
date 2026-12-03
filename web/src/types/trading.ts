@@ -187,22 +187,29 @@ export interface T212SyncStatus {
   available: boolean;
   unavailable_reason: string | null;
   current_account_id: string | null;
+  connection_generation: string | null;
+  /** Owner-wide committed insertions and matches, including manual statements. */
+  ledger_effects: string;
   accounts: T212SyncAccount[];
   runs: T212SyncRun[];
   review_batches: T212ImportBatchSummary[];
 }
 
-export interface T212ReviewCandidate {
+export type T212ReviewCandidate = {
   kind: string;
   ledger_id: string;
   event_id: string | null;
   account_id: string | null;
   import_source: string | null;
   imported_at: string | null;
-  native: Record<string, unknown>;
+  practice: boolean;
+  evidence_version: string;
   recorded: Record<string, unknown>;
   values_differ: boolean;
-}
+} & (
+  | { native_source: 'observation'; native: Array<{ raw_id: string | null; native: Record<string, unknown>; kept_recorded_values: boolean }> }
+  | { native_source: 'ledger_reconstruction'; native: Record<string, unknown> }
+);
 
 export interface T212ReviewItem {
   batch_id: string;
@@ -210,6 +217,8 @@ export interface T212ReviewItem {
   version: number;
   source: string;
   account_id: string | null;
+  account_locked: boolean;
+  allowed_account_ids: string[];
   raw_id: string | null;
   raw_action: string;
   kind: string;
@@ -232,5 +241,5 @@ interface T212ReviewLocation {
 }
 export type T212ReviewDecision = T212ReviewLocation & (
   | { action: 'import_new' }
-  | { action: 'match_existing'; kind: string; ledger_id: string; accept_recorded_values: boolean }
+  | { action: 'match_existing'; kind: string; ledger_id: string; evidence_version: string; accept_recorded_values: boolean }
 );

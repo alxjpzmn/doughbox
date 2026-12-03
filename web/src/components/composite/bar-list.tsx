@@ -1,4 +1,5 @@
 import React from "react"
+import { Amount, Button } from "@doughbox/design-system"
 import { cn } from "@/lib/utils"
 
 type Bar<T> = T & {
@@ -29,7 +30,6 @@ function BarListInner<T>(
   }: BarListProps<T>,
   forwardedRef: React.ForwardedRef<HTMLDivElement>,
 ) {
-  const Component = onValueChange ? "button" : "div"
   const sortedData = React.useMemo(() => {
     if (sortOrder === "none") {
       return data
@@ -39,107 +39,45 @@ function BarListInner<T>(
     })
   }, [data, sortOrder])
 
-  const widths = React.useMemo(() => {
-    const maxValue = Math.max(...sortedData.map((item) => item.value), 0)
-    return sortedData.map((item) =>
-      item.value === 0 ? 0 : Math.max((item.value / maxValue) * 100, 2),
-    )
-  }, [sortedData])
-
-  const rowHeight = "h-8"
+  const maxValue = React.useMemo(() => sortedData.reduce((max, item) => Math.max(max, item.value), 0), [sortedData])
 
   return (
-    <div
-      ref={forwardedRef}
-      className={cn("flex justify-between space-x-6", className)}
-      aria-sort={sortOrder}
-      {...props}
-    >
-      <div className="relative w-full space-y-1.5">
-        {sortedData.map((item, index) => (
-          <Component
-            key={item.key ?? item.name}
-            onClick={() => {
-              onValueChange?.(item)
-            }}
-            className={cn(
-              // base
-              "group w-full rounded",
-              onValueChange
-                ? [
-                  "!-m-0 cursor-pointer",
-                  "hover:bg-primary-foreground hover:dark:bg-primary-foreground",
-                ]
-                : "",
-            )}
-          >
-            <div
-              className={cn(
-                // base
-                "flex items-center rounded transition-all",
-                rowHeight,
-                "bg-secondary",
-                onValueChange
-                  ? "group-hover:bg-secondary-foreground group-hover:dark:bg-secondary-foreground"
-                  : "",
-                {
-                  "mb-0": index === sortedData.length - 1,
-                  "duration-800": showAnimation,
-                },
-              )}
-              style={{ width: `${widths[index]}%` }}
-            >
-              <div className={cn("absolute left-2 flex max-w-full pr-2")}>
+    <div ref={forwardedRef} className={className} {...props}>
+      <ul className="grid gap-3">
+        {sortedData.map((item) => {
+          const formattedValue = valueFormatter(item.value)
+          const width = item.value === 0 ? 0 : Math.max((item.value / maxValue) * 100, 2)
+          return (
+            <li key={item.key ?? item.name} className="grid gap-1.5 text-sm">
+              <div className="flex items-baseline justify-between gap-3">
                 {item.href ? (
-                  <a
-                    href={item.href}
-                    className={cn(
-                      "truncate whitespace-nowrap rounded text-sm",
-                      "text-foreground",
-                      "hover:underline hover:underline-offset-2",
-                    )}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => event.stopPropagation()}
-                  >
+                  <a href={item.href} className="min-w-0 break-words hover:underline" target="_blank" rel="noreferrer"
+                    onClick={(event) => event.stopPropagation()}>
                     {item.name}
                   </a>
+                ) : onValueChange ? (
+                  <Button tone="secondary" variant="plain" size="sm" onClick={() => onValueChange(item)}>{item.name}</Button>
                 ) : (
-                  <p
-                    className={cn(
-                      "truncate whitespace-nowrap text-sm",
-                      "text-foreground",
-                    )}
-                  >
-                    {item.name}
-                  </p>
+                  <span className="min-w-0 break-words">{item.name}</span>
+                )}
+                {item.href && onValueChange ? (
+                  <Button tone="secondary" variant="plain" size="sm" aria-label={`Select ${item.name}`} onClick={() => onValueChange(item)}>
+                    <Amount value={formattedValue} />
+                  </Button>
+                ) : (
+                  <Amount className="ds-muted shrink-0" value={formattedValue} />
                 )}
               </div>
-            </div>
-          </Component>
-        ))}
-      </div>
-      <div>
-        {sortedData.map((item, index) => (
-          <div
-            key={item.key ?? item.name}
-            className={cn(
-              "flex items-center justify-end",
-              rowHeight,
-              index === sortedData.length - 1 ? "mb-0" : "mb-1.5",
-            )}
-          >
-            <p
-              className={cn(
-                "truncate whitespace-nowrap text-sm leading-none",
-                "text-muted-foreground",
-              )}
-            >
-              {valueFormatter(item.value)}
-            </p>
-          </div>
-        ))}
-      </div>
+              <div aria-hidden="true" className="h-2 rounded-full bg-[var(--ds-background-tertiary)]">
+                <div
+                  className={cn("h-full rounded-full bg-[var(--ds-chart-day-to-day)]", showAnimation && "motion-safe:transition-[width] motion-safe:duration-800")}
+                  style={{ width: `${width}%` }}
+                />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

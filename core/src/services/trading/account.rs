@@ -104,13 +104,7 @@ pub async fn load(user_id: &UserId, access: PieAccess<'_>, wait: bool) -> anyhow
     let mut state = decode_summary(&summary, Utc::now())?;
     let positions = broker.positions_value().await?;
     state.positions = decode_positions(&positions)?;
-    let tx = client.transaction().await?;
-    let row = match access {
-        PieAccess::Browser => store::browser_connection(user_id, &tx).await?,
-        PieAccess::Agent(hash) => store::agent_connection(user_id, &tx, hash).await?,
-    };
-    ensure!(row.get::<_, String>("generation") == generation, "Trading connection changed. Read the broker account again.");
-    tx.commit().await?;
+    broker.authorize(true).await?;
     Ok(state)
 }
 

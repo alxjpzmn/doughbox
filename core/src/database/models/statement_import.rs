@@ -40,5 +40,4 @@ pub struct StatementImportsStatus {
 pub struct StatementImportFile {
     pub filename: String,
     pub contents: Vec<u8>,
-    pub trading212_account_id: Option<String>,
 }

@@ -1,0 +1,2769 @@
+{
+  "schema": 1,
+  "library": "Doughbox Design System",
+  "package": "@doughbox/design-system",
+  "typeScale": {
+    "h1": {
+      "style": "S:2",
+      "size": 24,
+      "line": 30,
+      "weight": 650,
+      "tracking": -2.5
+    },
+    "h2": {
+      "style": "S:3",
+      "size": 20,
+      "line": 26,
+      "weight": 650,
+      "tracking": -2
+    },
+    "h3": {
+      "style": "S:1",
+      "size": 18,
+      "line": 24,
+      "weight": 600,
+      "tracking": -1.5
+    },
+    "h4": {
+      "style": "S:4",
+      "size": 16,
+      "line": 22,
+      "weight": 600,
+      "tracking": -1
+    },
+    "h5": {
+      "style": "S:5",
+      "size": 15,
+      "line": 20,
+      "weight": 600,
+      "tracking": -0.6
+    },
+    "h6": {
+      "style": "S:6",
+      "size": 14,
+      "line": 20,
+      "weight": 600,
+      "tracking": -0.4
+    },
+    "total": {
+      "style": "S:29",
+      "size": 28,
+      "line": 34,
+      "weight": 700,
+      "tracking": -2.5
+    },
+    "metric": {
+      "style": "S:30",
+      "size": 20,
+      "line": 26,
+      "weight": 600,
+      "tracking": -1.5
+    },
+    "receipt": {
+      "style": "S:24",
+      "size": 16,
+      "line": 22,
+      "weight": 600,
+      "tracking": -1
+    },
+    "dialog": {
+      "style": "S:15",
+      "size": 20,
+      "line": 26,
+      "weight": 650,
+      "tracking": -2
+    },
+    "body": {
+      "style": "S:7",
+      "size": 15,
+      "line": 22,
+      "weight": 400,
+      "tracking": 0
+    },
+    "body-medium": {
+      "style": "S:17",
+      "size": 15,
+      "line": 22,
+      "weight": 550,
+      "tracking": -0.4
+    },
+    "data": {
+      "style": "S:31",
+      "size": 14,
+      "line": 20,
+      "weight": 400,
+      "tracking": 0
+    },
+    "secondary": {
+      "style": "S:8",
+      "size": 13,
+      "line": 18,
+      "weight": 400,
+      "tracking": 0
+    },
+    "caption": {
+      "style": "S:9",
+      "size": 12,
+      "line": 16,
+      "weight": 400,
+      "tracking": 0
+    },
+    "label": {
+      "style": "S:10",
+      "size": 14,
+      "line": 20,
+      "weight": 500,
+      "tracking": 0
+    },
+    "control-sm": {
+      "style": "S:13",
+      "size": 13,
+      "line": 18,
+      "weight": 500,
+      "tracking": 0
+    },
+    "control-xs": {
+      "style": "S:14",
+      "size": 12,
+      "line": 16,
+      "weight": 500,
+      "tracking": 0
+    },
+    "input": {
+      "style": "S:12",
+      "size": 16,
+      "line": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "badge": {
+      "style": "S:22",
+      "size": 12,
+      "line": 16,
+      "weight": 500,
+      "tracking": 0
+    },
+    "badge-compact": {
+      "style": "S:23",
+      "size": 11,
+      "line": 14,
+      "weight": 500,
+      "tracking": 1.8182
+    }
+  },
+  "pages": [
+    {
+      "node": 20404,
+      "label": "00 · Start here"
+    },
+    {
+      "node": 178,
+      "label": "01 · Foundations"
+    },
+    {
+      "node": 23,
+      "label": "02 · Icons"
+    },
+    {
+      "node": 20405,
+      "label": "03 · Actions & feedback"
+    },
+    {
+      "node": 20406,
+      "label": "04 · Fields & selection"
+    },
+    {
+      "node": 20407,
+      "label": "05 · Navigation & overlays"
+    },
+    {
+      "node": 20408,
+      "label": "06 · Collections"
+    },
+    {
+      "node": 20409,
+      "label": "07 · Activity & accounts"
+    },
+    {
+      "node": 20410,
+      "label": "08 · Charts & reports"
+    },
+    {
+      "node": 20411,
+      "label": "09 · Investing & trading"
+    },
+    {
+      "node": 20412,
+      "label": "10 · Imports & operations"
+    },
+    {
+      "node": 20413,
+      "label": "11 · Identity & security"
+    },
+    {
+      "node": 20414,
+      "label": "12 · App in context"
+    },
+    {
+      "node": 20415,
+      "label": "13 · Storybook & handoff"
+    }
+  ],
+  "families": [
+    {
+      "name": "Brand/Mark",
+      "page": 23,
+      "node": 2218,
+      "summary": "Faithful editable geometry from web/public/favicon.svg.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "planned",
+        "stories": []
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Action/Copy",
+      "page": 20405,
+      "node": 15702,
+      "summary": "Announce success only after writing. On denial, offer a user-invoked way to select the exact text for manual copying.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["idle", "copied", "error"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "CopyAction",
+        "stories": [
+          "actions-button--clipboard",
+          "actions-button--clipboard-recovery"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Action/IconControl",
+      "page": 20405,
+      "node": 17321,
+      "summary": "Quiet 44px or floating 56px. Name the action.",
+      "variantCount": 8,
+      "axes": {
+        "state": ["default", "focus", "pressed", "disabled"],
+        "kind": ["quiet", "floating"]
+      },
+      "figcraftProperties": {
+        "Icon": "instanceSwap"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "IconButton",
+        "stories": ["actions-button--icon-actions"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Button",
+      "page": 20405,
+      "node": 736,
+      "summary": "Solid, outline and plain share one action API. Enabled colored outlines match their label and glyphs; hover and press use same-tone tints. Secondary and disabled treatments are neutral.",
+      "variantCount": 180,
+      "axes": {
+        "variant": ["solid", "outline", "plain"],
+        "color": ["primary", "secondary", "success", "destructive"],
+        "state": ["default", "hover", "pressed", "focus", "disabled"],
+        "size": ["lg", "default", "sm"]
+      },
+      "figcraftProperties": {
+        "End icon": "instanceSwap",
+        "Label": "text",
+        "Show end icon": "boolean",
+        "Show start icon": "boolean",
+        "Start icon": "instanceSwap"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Button",
+        "stories": [
+          "actions-button--default",
+          "actions-button--sizes",
+          "actions-button--variants",
+          "actions-button--disabled-and-busy"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/button.tsx"
+      ],
+      "note": "Sizes: sm 32px, default 40px, lg 50px; at least 44px on touch. Use tone rather than FigCraft color, and real interaction state."
+    },
+    {
+      "name": "Disclosure",
+      "page": 20405,
+      "node": 9662,
+      "summary": "The 44px summary owns its 16px corners in both open and closed states. Only the summary fills on hover.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["closed", "open"],
+        "interaction": ["rest", "hover"]
+      },
+      "figcraftProperties": {
+        "Content": "slot",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Disclosure",
+        "stories": ["feedback-states--expand-details"]
+      },
+      "sourceReferences": [],
+      "note": "Open/closed comes from native details; the summary handles hover and keyboard activation."
+    },
+    {
+      "name": "EmptyState",
+      "page": 20405,
+      "node": 9633,
+      "summary": "No results is not the same as unavailable data.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["empty", "filtered", "unavailable"]
+      },
+      "figcraftProperties": {
+        "Actions": "slot",
+        "Message": "text",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "EmptyState",
+        "stories": ["feedback-states--feedback"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Feedback/Progress",
+      "page": 20405,
+      "node": 15506,
+      "summary": "Unknown denominator means indeterminate.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["determinate", "indeterminate", "complete"]
+      },
+      "figcraftProperties": {
+        "Label": "text",
+        "Progress text": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Progress",
+        "stories": ["feedback-states--feedback"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Feedback/StepSummary",
+      "page": 20405,
+      "node": 15634,
+      "summary": "Non-interactive narrow stage summary.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Position": "text",
+        "Stage": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "Stepper",
+        "stories": ["feedback-states--feedback"],
+        "note": "Use compact for a non-interactive summary of the current stage and its position."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Feedback/Stepper",
+      "page": 20405,
+      "node": 15633,
+      "summary": "Stages, not navigation by default.",
+      "variantCount": 3,
+      "axes": {
+        "stage": ["upload", "review", "complete"]
+      },
+      "figcraftProperties": {
+        "Step 1": "text",
+        "Step 2": "text",
+        "Step 3": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Stepper",
+        "stories": ["feedback-states--feedback"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Feedback/Toast",
+      "page": 20405,
+      "node": 20417,
+      "summary": "Brief feedback, not a substitute for blocking errors.",
+      "variantCount": 3,
+      "axes": {
+        "tone": ["success", "error", "neutral"]
+      },
+      "figcraftProperties": {
+        "Message": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Toast",
+        "stories": [
+          "feedback-notifications--saved-preference",
+          "feedback-notifications--delivery-states",
+          "app-unified-pwa--save-expense-draft"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "InlineAlert",
+      "page": 20405,
+      "node": 9482,
+      "summary": "Persistent message beside the affected content.",
+      "variantCount": 4,
+      "axes": {
+        "tone": ["info", "warning", "success", "danger"]
+      },
+      "figcraftProperties": {
+        "Actions": "slot",
+        "Message": "text",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "InlineAlert",
+        "stories": ["feedback-states--feedback"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Skeleton/Block",
+      "page": 20405,
+      "node": 13333,
+      "summary": "Layout placeholder; announce loading once.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Skeleton",
+        "stories": ["feedback-states--feedback"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "StatusBadge",
+      "page": 20405,
+      "node": 9427,
+      "summary": "Read-only status; never a removable filter.",
+      "variantCount": 14,
+      "axes": {
+        "tone": [
+          "neutral",
+          "info",
+          "success",
+          "warning",
+          "danger",
+          "running",
+          "unknown"
+        ],
+        "size": ["regular", "compact"]
+      },
+      "figcraftProperties": {
+        "Icon": "instanceSwap",
+        "Label": "text",
+        "Show icon": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "StatusBadge",
+        "stories": ["feedback-states--status-versus-filter"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Calendar/Day",
+      "page": 20406,
+      "node": 3527,
+      "summary": "44px target; today, selection and focus differ.",
+      "variantCount": 8,
+      "axes": {
+        "state": [
+          "default",
+          "hover",
+          "focus",
+          "selected",
+          "today",
+          "in-range",
+          "outside-month",
+          "disabled"
+        ]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DatePicker",
+        "stories": [
+          "fields-controls--calendar-date",
+          "fields-range-picker--reporting-period"
+        ],
+        "note": "DatePicker and RangePicker share day cells. Roving focus is separate from selection; the range calendar also distinguishes endpoints and interior days."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Calendar/Range",
+      "page": 20406,
+      "node": 1240,
+      "summary": "Keep endpoints and interior distinct.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "RangePicker",
+        "stories": ["fields-range-picker--reporting-period"],
+        "note": "The range grid edits a draft. Apply commits both inclusive dates together."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Calendar/Single",
+      "page": 20406,
+      "node": 1165,
+      "summary": "One keyboard-navigable day grid: selected day on open, arrows move, Enter commits, Escape returns without changes.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DatePicker",
+        "stories": ["fields-controls--calendar-date"],
+        "note": "The single-day grid is part of DatePicker. Dates are local YYYY-MM-DD strings."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Checkbox",
+      "page": 20406,
+      "node": 9954,
+      "summary": "A single 44px labelled target. Use native checkbox semantics including mixed; Space toggles and disabled options remain inert.",
+      "variantCount": 6,
+      "axes": {
+        "state": [
+          "unchecked",
+          "checked",
+          "mixed",
+          "focus",
+          "disabled",
+          "checked-disabled"
+        ]
+      },
+      "figcraftProperties": {
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Checkbox",
+        "stories": [
+          "fields-controls--choice-controls",
+          "fields-controls--mixed-selection"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Use checked and indeterminate for aggregate selection. The label toggles the native input once."
+    },
+    {
+      "name": "Combobox/Instrument",
+      "page": 20406,
+      "node": 16290,
+      "summary": "Async search with explicit commit and retry.",
+      "variantCount": 6,
+      "axes": {
+        "state": ["closed", "results", "selected", "loading", "empty", "error"]
+      },
+      "figcraftProperties": {
+        "Label": "text",
+        "Options": "slot",
+        "Status": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "InstrumentCombobox",
+        "stories": [
+          "fields-instrument-lookup--search-and-select",
+          "fields-instrument-lookup--search-recovery",
+          "app-unified-pwa--holdings-directory-view"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Supply an abortable instrument directory. Only an option activation commits; retry keeps the query."
+    },
+    {
+      "name": "Combobox/Option",
+      "page": 20406,
+      "node": 16033,
+      "summary": "Active is not selected.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["default", "active", "selected", "disabled"]
+      },
+      "figcraftProperties": {
+        "Context": "text",
+        "Name": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "InstrumentCombobox",
+        "stories": ["fields-instrument-lookup--search-and-select"],
+        "note": "Supply options to the instrument lookup. Highlighted, selected and unavailable are independent states."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DatePicker",
+      "page": 20406,
+      "node": 3057,
+      "summary": "Type a date or open the calendar. Field and action share the button height scale. Submit a local YYYY-MM-DD value.",
+      "variantCount": 9,
+      "axes": {
+        "state": ["empty", "filled", "focus"],
+        "size": ["default", "lg", "sm"]
+      },
+      "figcraftProperties": {
+        "Label": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "DatePicker",
+        "stories": [
+          "fields-controls--calendar-date",
+          "overlays-dialog-and-sheet--calendar-in-sheet",
+          "fields-controls--control-sizes"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/calendar.tsx"
+      ],
+      "note": "Native date entry, validation and form submission plus a keyboard-accessible single-day calendar. DateField uses the platform picker alone."
+    },
+    {
+      "name": "Field/ExactDecimal",
+      "page": 20406,
+      "node": 10059,
+      "summary": "Preserve sign, scale and interim text. Announce the unit, field hint and validation error with the input.",
+      "variantCount": 15,
+      "axes": {
+        "kind": ["amount", "quantity", "unit-price", "fraction"],
+        "state": ["filled", "error"],
+        "size": ["default", "lg", "sm"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "DecimalInput",
+        "stories": [
+          "fields-controls--precise-decimal",
+          "fields-controls--control-sizes"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/composite/trading-pies.tsx"
+      ],
+      "note": "Controlled string, unit is not submitted. Business limits and parsing are caller-owned."
+    },
+    {
+      "name": "Field/Fieldset",
+      "page": 20406,
+      "node": 15941,
+      "summary": "Group related controls under a legend.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Controls": "slot",
+        "Hint": "text",
+        "Legend": "text",
+        "Show hint": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Fieldset",
+        "stories": ["fields-controls--choice-controls"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Field/InputGroup",
+      "page": 20406,
+      "node": 15823,
+      "summary": "One editable control with optional adornments.",
+      "variantCount": 12,
+      "axes": {
+        "state": ["placeholder", "filled", "focus", "disabled"],
+        "size": ["default", "lg", "sm"]
+      },
+      "figcraftProperties": {
+        "Leading": "slot",
+        "Show leading": "boolean",
+        "Show trailing": "boolean",
+        "Text": "text",
+        "Trailing": "slot"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TextInput",
+        "stories": [
+          "fields-controls--input-states",
+          "fields-controls--control-sizes"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/input.tsx"
+      ]
+    },
+    {
+      "name": "Field/Switch",
+      "page": 20406,
+      "node": 1019,
+      "summary": "One labelled 44px hit area around a 44×24 track. Pointer and keyboard focus apply to the whole enabled setting.",
+      "variantCount": 6,
+      "axes": {
+        "state": ["on", "off", "focus", "disabled", "on-disabled", "on-focus"]
+      },
+      "figcraftProperties": {
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Switch",
+        "stories": ["fields-controls--choice-controls"]
+      },
+      "sourceReferences": [],
+      "note": "Exported as Switch; the appearance does not change choice semantics."
+    },
+    {
+      "name": "Field/Time",
+      "page": 20406,
+      "node": 1049,
+      "summary": "Caller owns timezone and normalization.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Label": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TimeField",
+        "stories": [
+          "fields-controls--local-time",
+          "app-unified-pwa--save-expense-draft"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Use the platform time editor. Keep its local value unchanged; missing time is not midnight."
+    },
+    {
+      "name": "Field/UnitAdornment",
+      "page": 20406,
+      "node": 17162,
+      "summary": "A unit is presentation, not part of the value.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Unit": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DecimalInput",
+        "stories": ["fields-controls--precise-decimal"],
+        "note": "Pass the unit; the input announces it alongside any field hint and error."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Field/Wrapper",
+      "page": 20406,
+      "node": 15940,
+      "summary": "Visible label, hint and error outside one control.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["default", "error", "disabled"]
+      },
+      "figcraftProperties": {
+        "Control": "slot",
+        "Error": "text",
+        "Hint": "text",
+        "Label": "text",
+        "Required": "boolean",
+        "Show hint": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Field",
+        "stories": ["fields-controls--input-states"]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/input.tsx"
+      ]
+    },
+    {
+      "name": "Radio",
+      "page": 20406,
+      "node": 9977,
+      "summary": "Choose one value in a named group. The entire label row activates its enabled radio; arrow keys skip unavailable options.",
+      "variantCount": 6,
+      "axes": {
+        "state": [
+          "unchecked",
+          "selected",
+          "focus",
+          "disabled",
+          "selected-disabled",
+          "error"
+        ]
+      },
+      "figcraftProperties": {
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Radio",
+        "stories": ["fields-controls--choice-controls"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "RangePicker",
+      "page": 20406,
+      "node": 3082,
+      "summary": "Two ordered date-only bounds, with centered 16/24 values. A partial range is not a committed interval.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["empty", "filled", "focus", "partial"]
+      },
+      "figcraftProperties": {
+        "Label": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "RangePicker",
+        "stories": [
+          "fields-range-picker--reporting-period",
+          "fields-range-picker--manual-entry",
+          "fields-range-picker--archived-statement",
+          "app-unified-pwa--spending-report"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Controlled inclusive local dates. Cancel discards edits; a staged clear commits null only on Apply."
+    },
+    {
+      "name": "Select",
+      "page": 20406,
+      "node": 2403,
+      "summary": "Choose a value; never a command.",
+      "variantCount": 12,
+      "axes": {
+        "state": ["default", "filled", "focus", "disabled"],
+        "size": ["default", "lg", "sm"]
+      },
+      "figcraftProperties": {
+        "Label": "text",
+        "Required": "boolean",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Select",
+        "stories": [
+          "fields-controls--choice-controls",
+          "fields-controls--control-sizes"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/select.tsx"
+      ]
+    },
+    {
+      "name": "Select/Menu",
+      "page": 20406,
+      "node": 1022,
+      "summary": "Option anatomy for one selection control.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "Select",
+        "stories": ["fields-controls--choice-controls"],
+        "note": "Use options supplied to Select; not a separately mounted menu."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Textarea",
+      "page": 20406,
+      "node": 10006,
+      "summary": "Multi-line field. Wrap, do not shrink.",
+      "variantCount": 15,
+      "axes": {
+        "state": ["empty", "filled", "focus", "error", "disabled"],
+        "size": ["default", "lg", "sm"]
+      },
+      "figcraftProperties": {
+        "Helper": "text",
+        "Label": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Textarea",
+        "stories": [
+          "fields-controls--input-states",
+          "fields-controls--control-sizes"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Card",
+      "page": 20407,
+      "node": 3986,
+      "summary": "One container with a Content slot.",
+      "variantCount": 2,
+      "axes": {
+        "radius": ["default", "md"]
+      },
+      "figcraftProperties": {
+        "Content": "slot"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Card",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/card.tsx"
+      ],
+      "note": "Pass children. No FigCraft Content slot or radius prop is required."
+    },
+    {
+      "name": "Divider",
+      "page": 20407,
+      "node": 1507,
+      "summary": "Separate related content groups.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Divider",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Menu/ActionItem",
+      "page": 20407,
+      "node": 16517,
+      "summary": "Executes commands; does not pick a value.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["default", "active", "disabled", "destructive"]
+      },
+      "figcraftProperties": {
+        "Icon": "instanceSwap",
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "ActionMenu",
+        "stories": ["actions-command-menu--saved-view"],
+        "note": "Supply commands to ActionMenu. Focus and typeahead never execute a command."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Menu/ActionMenu",
+      "page": 20407,
+      "node": 16518,
+      "summary": "Dismiss and restore focus to trigger.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Commands": "slot",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ActionMenu",
+        "stories": [
+          "actions-command-menu--saved-view",
+          "actions-command-menu--confirm-deletion",
+          "app-unified-pwa--spending-report"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Use for commands, not value selection. Confirm destructive changes separately."
+    },
+    {
+      "name": "Navigation/Main",
+      "page": 20407,
+      "node": 20989,
+      "summary": "One destination list: Activity, Accounts, Invest, More. The dock is translucent by default, with an opaque fallback. The rail is fixed Dark. On-screen keyboard state is owned by the host.",
+      "variantCount": 12,
+      "axes": {
+        "layout": ["dock", "rail"],
+        "current": ["activity", "accounts", "invest", "more"],
+        "surface": ["translucent", "opaque"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Navigation",
+        "stories": [
+          "app-unified-pwa--ios-activity",
+          "app-unified-pwa--android-offline",
+          "app-unified-pwa--desktop-rail-and-more"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/composite/menu.tsx"
+      ],
+      "note": "Mounted by AppShell. Current route, links, render mode and keyboard state are host concerns."
+    },
+    {
+      "name": "Navigation/Tabs",
+      "page": 20407,
+      "node": 3542,
+      "summary": "In-page sections only; do not create a second dock.",
+      "variantCount": 3,
+      "axes": {
+        "active": ["history", "scheduled", "drafts"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Tabs",
+        "stories": [
+          "app-unified-pwa--ios-activity",
+          "navigation-section-tabs--keyboard-selection"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/tabs.tsx"
+      ]
+    },
+    {
+      "name": "Overlay/Confirmation",
+      "page": 20407,
+      "node": 16724,
+      "summary": "Name the exact consequence. Default focus to Cancel for destructive actions; return focus on dismissal, inhibit duplicate confirmation while busy.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {
+        "Consequences": "text",
+        "Message": "text",
+        "Show consequences": "boolean",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Confirmation",
+        "stories": ["overlays-dialog-and-sheet--destructive-confirmation"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Overlay/Dialog",
+      "page": 20407,
+      "node": 20418,
+      "summary": "One shell: centered at wide widths, sheet on phones. Keep the focus ring visible inside its scroller and both footer actions reachable.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Overlay",
+        "stories": [
+          "overlays-dialog-and-sheet--form-overlay",
+          "overlays-dialog-and-sheet--calendar-in-sheet",
+          "app-unified-pwa--save-expense-draft"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/ui/dialog.tsx"
+      ],
+      "note": "The live component uses the same title/body/footer for both sizes."
+    },
+    {
+      "name": "ScrollArea",
+      "page": 20407,
+      "node": 1511,
+      "summary": "Name the scroll region; make it a keyboard stop when content actually overflows. Keep native horizontal scrolling.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ScrollArea",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Tooltip",
+      "page": 20407,
+      "node": 1894,
+      "summary": "Never the sole label or instruction.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Content": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Tooltip",
+        "stories": ["overlays-tooltip--context-hint"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DataTable/Container",
+      "page": 20408,
+      "node": 9548,
+      "summary": "One labelled scroll region.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Footer": "slot",
+        "Header": "slot",
+        "Rows": "slot"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "DataTable",
+        "stories": [
+          "collections-financial-table--sorting",
+          "collections-financial-table--long-column-titles",
+          "imports-statement-review--review-inbox"
+        ]
+      },
+      "sourceReferences": ["doughbox:web/src/components/ui/table.tsx"]
+    },
+    {
+      "name": "DataTable/FilterToolbar",
+      "page": 20408,
+      "node": 16324,
+      "summary": "Keep filtering outside the scroll region.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Filter action": "slot",
+        "Filter chips": "slot",
+        "Show filters": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TableFilterToolbar",
+        "stories": [
+          "imports-statement-review--review-inbox",
+          "imports-statement-review--filter-and-select"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Mount above the table's scroll region. Removing the last filter chip returns keyboard focus to search."
+    },
+    {
+      "name": "DataTable/FinancialRow",
+      "page": 20408,
+      "node": 9547,
+      "summary": "Selected, loading and unavailable differ.",
+      "variantCount": 5,
+      "axes": {
+        "state": ["default", "hover", "selected", "loading", "unavailable"]
+      },
+      "figcraftProperties": {
+        "Identifier": "text",
+        "Instrument": "text",
+        "Quantity": "text",
+        "Return": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DataTable",
+        "stories": [
+          "collections-financial-table--financial-row-states",
+          "collections-financial-table--sorting"
+        ],
+        "note": "Use isRowLoading for a pending record. Unavailable values keep their known row data; only loaded rows can be selected."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DataTable/Header",
+      "page": 20408,
+      "node": 9486,
+      "summary": "Owns header semantics and sort state.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Column 1": "text",
+        "Column 2": "text",
+        "Column 3": "text",
+        "Column 4": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DataTable",
+        "stories": ["collections-financial-table--sorting"],
+        "note": "Generated from columns."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DataTable/ManagementRow",
+      "page": 20408,
+      "node": 12957,
+      "summary": "Flexible identity and trailing actions.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Actions": "slot",
+        "Detail": "text",
+        "Meta": "text",
+        "Name": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ManagementRow",
+        "stories": [
+          "security-access-management--management-rows",
+          "security-access-management--device-sessions"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DataTable/Pagination",
+      "page": 20408,
+      "node": 16482,
+      "summary": "State range and disable boundaries.",
+      "variantCount": 3,
+      "axes": {
+        "position": ["start", "middle", "end"]
+      },
+      "figcraftProperties": {
+        "Page status": "text",
+        "Results range": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Pagination",
+        "stories": ["collections-financial-table--page-boundaries"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "DataTable/SelectionToolbar",
+      "page": 20408,
+      "node": 16388,
+      "summary": "Selection is not approval.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Actions": "slot",
+        "Count": "text",
+        "Scope": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TableSelectionToolbar",
+        "stories": [
+          "imports-statement-review--filter-and-select",
+          "imports-statement-review--decision-scope"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Keep the count and scope visible. Clear selection does not discard staged decisions."
+    },
+    {
+      "name": "DataTable/SortHeader",
+      "page": 20408,
+      "node": 16321,
+      "summary": "Sort direction and pointer state are independent. The 44px button has 12px corners and inline padding; its hover paint follows the hit target.",
+      "variantCount": 6,
+      "axes": {
+        "direction": ["none", "ascending", "descending"],
+        "interaction": ["rest", "hover"]
+      },
+      "figcraftProperties": {
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "DataTable",
+        "stories": ["collections-financial-table--long-column-titles"],
+        "note": "Sort labels can wrap; the caret stays visible and column widths stay stable when the sort changes."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Filter/Chip",
+      "page": 20408,
+      "node": 15707,
+      "summary": "Interactive removal, unlike a badge.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Label": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "FilterChip",
+        "stories": ["feedback-states--status-versus-filter"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Metadata/List",
+      "page": 20408,
+      "node": 15650,
+      "summary": "Label and value follow reading order.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Rows": "slot"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "MetadataList",
+        "stories": ["feedback-states--metadata"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Metadata/Row",
+      "page": 20408,
+      "node": 17317,
+      "summary": "Two densities of one term/value anatomy.",
+      "variantCount": 2,
+      "axes": {
+        "density": ["regular", "compact"]
+      },
+      "figcraftProperties": {
+        "Term": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "MetadataList",
+        "stories": ["feedback-states--metadata"],
+        "note": "Pass term/value pairs; compact changes row spacing, not the associations."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Account/Balance",
+      "page": 20409,
+      "node": 2034,
+      "summary": "A linked card includes its visible account name, balance and freshness in the accessible name. An unlinked card stays read-only.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Balance": "text",
+        "Base amount": "text",
+        "Name": "text",
+        "Show conversion": "boolean",
+        "Type": "text",
+        "Updated": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "AccountBalance",
+        "stories": [
+          "finance-activity-and-balances--balance-states",
+          "app-unified-pwa--desktop-rail-and-more"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Base balance only in the first implementation; dual-currency accounts need a dedicated fixture."
+    },
+    {
+      "name": "Amount",
+      "page": 20409,
+      "node": 1690,
+      "summary": "Format currency at the view boundary.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Amount",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Investment/Event",
+      "page": 20409,
+      "node": 11838,
+      "summary": "Receipt adapter with exact values and provenance.",
+      "variantCount": 8,
+      "axes": {
+        "kind": [
+          "buy",
+          "sell",
+          "dividend",
+          "interest",
+          "fx",
+          "deposit",
+          "valuation",
+          "balance"
+        ]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "InvestmentEvent",
+        "stories": [
+          "finance-activity-and-balances--investment-kinds",
+          "finance-activity-and-balances--mixed-history"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/composite/event-card.tsx"
+      ]
+    },
+    {
+      "name": "Percentage",
+      "page": 20409,
+      "node": 1693,
+      "summary": "Preserve sign and fraction semantics.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Percentage",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "RelativeDate",
+      "page": 20409,
+      "node": 1696,
+      "summary": "Keep the absolute date available.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "RelativeDate",
+        "stories": ["foundations-theme-and-type--roles"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Transaction/Receipt",
+      "page": 20409,
+      "node": 15010,
+      "summary": "The amount leads; metadata spans the available record width. Outgoing red, incoming green, transfer blue; evidence has no cash direction.",
+      "variantCount": 3,
+      "axes": {
+        "direction": ["outgoing", "incoming", "transfer"]
+      },
+      "figcraftProperties": {
+        "Account": "text",
+        "Amount": "text",
+        "Base amount": "text",
+        "Description": "text",
+        "Detail label": "text",
+        "Full total": "text",
+        "Heading": "text",
+        "Paid by": "text",
+        "Show conversion": "boolean",
+        "Show description": "boolean",
+        "Show details": "boolean",
+        "Show split": "boolean",
+        "Split summary": "text",
+        "Time": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Receipt",
+        "stories": [
+          "finance-activity-and-balances--receipt-band",
+          "finance-activity-and-balances--mixed-history"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Receipt cards never show the account. Supply detailRows to make the account available in View details."
+    },
+    {
+      "name": "Chart/Allocation",
+      "page": 20410,
+      "node": 20416,
+      "summary": "Signed segments. Zero and empty differ.",
+      "variantCount": 5,
+      "axes": {
+        "state": ["default", "accounts", "negative", "loading", "empty"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "AllocationChart",
+        "stories": ["charts-financial-charts--allocation"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/CategoryAllocation",
+      "page": 20410,
+      "node": 7344,
+      "summary": "Spending magnitude, not portfolio weights.",
+      "variantCount": 8,
+      "axes": {
+        "viewport": ["desktop", "mobile"],
+        "state": ["data", "hover", "empty", "user-loading"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "CategoryAllocationChart",
+        "stories": ["charts-financial-charts--category-allocation"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/ConvictionScatter",
+      "page": 20410,
+      "node": 11032,
+      "summary": "Preserve point meanings and accessible values.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {
+        "Show tooltip": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ConvictionScatterChart",
+        "stories": ["charts-financial-charts--conviction-scatter"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/DataState",
+      "page": 20410,
+      "node": 10982,
+      "summary": "Loading, empty, unavailable and failed data have distinct treatments. A measured zero is plotted as a value.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["loading", "empty", "unavailable", "error"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ChartDataState",
+        "stories": ["charts-financial-charts--data-states"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/HoldingsRank",
+      "page": 20410,
+      "node": 11194,
+      "summary": "Do not rank missing prices as zero.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "HoldingsRankChart",
+        "stories": ["charts-financial-charts--holdings-rank"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/InvestmentActivity",
+      "page": 20410,
+      "node": 11147,
+      "summary": "Purchases, added cash and gross income are separate.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {
+        "Show tooltip": "boolean"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "InvestmentActivityChart",
+        "stories": ["charts-financial-charts--investment-activity"]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/charts/investment-activity-chart.tsx"
+      ]
+    },
+    {
+      "name": "Chart/NetWorth",
+      "page": 20410,
+      "node": 5842,
+      "summary": "Assets less liabilities; 1px line.",
+      "variantCount": 6,
+      "axes": {
+        "viewport": ["desktop", "mobile"],
+        "state": ["data", "hover", "empty"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "NetWorthChart",
+        "stories": [
+          "charts-financial-charts--net-worth",
+          "charts-financial-charts--data-states"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/PnlHistory",
+      "page": 20410,
+      "node": 10962,
+      "summary": "Keep sign, baseline and missing history.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {
+        "Show gap indicator": "boolean",
+        "Show tooltip": "boolean",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "PnlHistoryChart",
+        "stories": ["charts-financial-charts--pnl-history"]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/charts/portfolio-performance-chart.tsx"
+      ]
+    },
+    {
+      "name": "Chart/Spend",
+      "page": 20410,
+      "node": 6749,
+      "summary": "Muted stacks and higher contrast reference markers.",
+      "variantCount": 6,
+      "axes": {
+        "viewport": ["desktop", "mobile"],
+        "state": ["data", "hover", "empty"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "SpendChart",
+        "stories": ["charts-financial-charts--spend"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Chart/Tooltip",
+      "page": 20410,
+      "node": 1897,
+      "summary": "Keep equivalent exact series values accessible.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ChartTooltip",
+        "stories": ["charts-financial-charts--exact-readout"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Tax/InstrumentCost",
+      "page": 20410,
+      "node": 11935,
+      "summary": "Remaining cost is not realized gain.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TaxInstrumentCost",
+        "stories": [
+          "reports-tax-evidence--broker-cost-basis",
+          "app-unified-pwa--tax-preparation-report"
+        ]
+      },
+      "sourceReferences": ["doughbox:web/src/pages/dashboard/taxation.tsx"],
+      "note": "Show remaining units and moving-average unit cost for one broker and ISIN. A gap in acquisition history is not zero cost."
+    },
+    {
+      "name": "Tax/Summary",
+      "page": 20410,
+      "node": 11841,
+      "summary": "Tax preparation, not final liability.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TaxSummary",
+        "stories": [
+          "reports-tax-summary--saved-report",
+          "reports-tax-summary--period-evidence",
+          "app-unified-pwa--tax-preparation-report"
+        ]
+      },
+      "sourceReferences": ["doughbox:web/src/pages/dashboard/taxation.tsx"],
+      "note": "Show the saved snapshot for the exact inclusive UTC period, not a tax-payable total. Only that snapshot may be exported."
+    },
+    {
+      "name": "Tax/TransactionDetail",
+      "page": 20410,
+      "node": 11904,
+      "summary": "Keep computation scope and provenance.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TaxTransactionDetail",
+        "stories": [
+          "reports-tax-evidence--transaction-source",
+          "app-unified-pwa--tax-preparation-report"
+        ]
+      },
+      "sourceReferences": ["doughbox:web/src/pages/dashboard/taxation.tsx"],
+      "note": "Keep recorded facts separate from estimates. View source event opens the original evidence when supplied."
+    },
+    {
+      "name": "Portfolio/ManualHolding",
+      "page": 20411,
+      "node": 11611,
+      "summary": "Manual and imported holdings share a view.",
+      "variantCount": 3,
+      "axes": {
+        "class": ["gold", "private-debt", "cash"],
+        "state": ["priced", "unpriced"]
+      },
+      "figcraftProperties": {
+        "Actions": "slot",
+        "Name": "text",
+        "Provenance": "text",
+        "Quantity": "text",
+        "Value": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "HoldingPosition",
+        "stories": [
+          "finance-holding-evidence--portfolio-positions",
+          "app-unified-pwa--holdings-directory-view"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Use the same position for manual and imported records. Pass the exact quantity, unit and valuation; null is not zero."
+    },
+    {
+      "name": "Portfolio/Metric",
+      "page": 20411,
+      "node": 11534,
+      "summary": "Complete, partial and unavailable.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["complete", "partial", "unavailable"]
+      },
+      "figcraftProperties": {
+        "Known P&L": "text",
+        "Message": "text",
+        "Return": "text",
+        "Return direction": "instanceSwap",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "PortfolioMetric",
+        "stories": ["finance-activity-and-balances--balance-states"]
+      },
+      "sourceReferences": ["doughbox:web/src/pages/dashboard/portfolio.tsx"],
+      "note": "First implementation covers complete/partial/unavailable value, not the full P&L calculation strip."
+    },
+    {
+      "name": "Trade/AllocationDiff",
+      "page": 20411,
+      "node": 12505,
+      "summary": "Before and after must not silently normalize the order.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TradeAllocationDiff",
+        "stories": [
+          "trade-proposal-review--allocation-change",
+          "app-unified-pwa--trade-review"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Trade/DeletionAttestation",
+      "page": 20411,
+      "node": 12562,
+      "summary": "State explicit preconditions and consequences.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TradeDeletionAttestation",
+        "stories": [
+          "trade-proposal-review--delete-allocation",
+          "app-unified-pwa--trade-review"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Trade/OrderLine",
+      "page": 20411,
+      "node": 12401,
+      "summary": "Exact quantities and limits; quote is not approved value.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Instrument": "text",
+        "Limit": "text",
+        "Quantity": "text",
+        "Validity": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TradeOrderLine",
+        "stories": [
+          "trade-proposal-review--pending-proposal",
+          "app-unified-pwa--trade-review"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Trade/Proposal",
+      "page": 20411,
+      "node": 12501,
+      "summary": "Pending, partial and unknown are not success.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["pending", "partial", "unknown"]
+      },
+      "figcraftProperties": {
+        "Account snapshot": "text",
+        "Actions": "slot",
+        "Safety message": "text",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "TradeProposal",
+        "stories": [
+          "trade-proposal-review--pending-proposal",
+          "trade-proposal-review--broker-outcomes",
+          "app-unified-pwa--trade-review"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Import/AmbiguityReview",
+      "page": 20412,
+      "node": 12535,
+      "summary": "Do not assume a match between conflicting records.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "AmbiguityReview",
+        "stories": [
+          "imports-ambiguous-matches--compare-records",
+          "imports-ambiguous-matches--decision-recovery",
+          "app-unified-pwa--import-inbox"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/composite/trading212-sync.tsx"
+      ]
+    },
+    {
+      "name": "Import/DecisionSummary",
+      "page": 20412,
+      "node": 17074,
+      "summary": "Explicit scope before submit.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "ImportReviewTable",
+        "stories": ["imports-statement-review--decision-scope"],
+        "note": "Review the exact selected records with staged decisions. Cancel or Escape applies nothing."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Import/FileUploader",
+      "page": 20412,
+      "node": 10499,
+      "summary": "Offer a native file picker; drag is optional.",
+      "variantCount": 5,
+      "axes": {
+        "state": ["empty", "dragover", "selected", "uploading", "error"]
+      },
+      "figcraftProperties": {
+        "Limits": "text",
+        "Message": "text",
+        "Title": "text",
+        "Selected files": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "FileUploader",
+        "stories": [
+          "imports-file-uploader--choose-statements",
+          "imports-file-uploader--batch-limits",
+          "imports-file-uploader--upload-recovery",
+          "app-unified-pwa--statement-files"
+        ]
+      },
+      "sourceReferences": [
+        "doughbox:web/src/components/composite/statement-imports.tsx"
+      ],
+      "note": "Choosing or dropping files stages them. Only Add to queue passes the batch to the host; queue acknowledgement is not import completion."
+    },
+    {
+      "name": "Import/QueueRow",
+      "page": 20412,
+      "node": 10552,
+      "summary": "Keep partial, failed and pending visible.",
+      "variantCount": 5,
+      "axes": {
+        "state": ["queued", "running", "succeeded", "failed", "review"]
+      },
+      "figcraftProperties": {
+        "Detail": "text",
+        "Filename": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ImportQueueRow",
+        "stories": [
+          "imports-import-queue--queue-states",
+          "app-unified-pwa--statement-files"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Show the reported job state and known counts independently. A failed import can have processed records that still need review."
+    },
+    {
+      "name": "Import/ReviewRow",
+      "page": 20412,
+      "node": 16935,
+      "summary": "Exact values and independent review decisions.",
+      "variantCount": 2,
+      "axes": {
+        "state": ["selected", "default"]
+      },
+      "figcraftProperties": {
+        "Imported date": "text",
+        "Record": "text",
+        "Reference": "text",
+        "Row action": "slot"
+      },
+      "runtime": {
+        "status": "composed",
+        "import": "@doughbox/design-system",
+        "export": "ImportReviewTable",
+        "stories": ["imports-statement-review--review-inbox"],
+        "note": "Pass a statement record and its candidate. A staged decision and a checked row are independent."
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Import/ReviewTable",
+      "page": 20412,
+      "node": 16731,
+      "summary": "Row selection queues decisions; it does not commit.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "ImportReviewTable",
+        "stories": [
+          "imports-statement-review--review-inbox",
+          "imports-statement-review--decision-scope",
+          "imports-statement-review--apply-recovery",
+          "app-unified-pwa--import-inbox"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "Supply exact statement amounts and candidate references. Only confirmation calls onApply; a failed apply preserves the review."
+    },
+    {
+      "name": "Operations/JobStatus",
+      "page": 20412,
+      "node": 10620,
+      "summary": "Progress is not completion.",
+      "variantCount": 4,
+      "axes": {
+        "state": ["idle", "running", "succeeded", "failed"]
+      },
+      "figcraftProperties": {
+        "Last success": "text",
+        "Message": "text",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "JobStatus",
+        "stories": [
+          "operations-background-jobs--job-lifecycle",
+          "app-unified-pwa--background-jobs"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Operations/PriceProvenance",
+      "page": 20412,
+      "node": 10654,
+      "summary": "Source, as-of time and staleness.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {
+        "Price": "text",
+        "Received": "text",
+        "Source": "text",
+        "Source event": "text",
+        "Venue": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "PriceProvenance",
+        "stories": [
+          "finance-holding-evidence--quote-lifecycle",
+          "finance-holding-evidence--portfolio-positions",
+          "app-unified-pwa--holdings-directory-view"
+        ]
+      },
+      "sourceReferences": [],
+      "note": "The host supplies freshness, unit price, source event time and receipt time. A recorded price is not a live quote."
+    },
+    {
+      "name": "Operations/Scheduler",
+      "page": 20412,
+      "node": 10623,
+      "summary": "Last execution and next schedule differ.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Scheduler",
+        "stories": [
+          "operations-background-jobs--schedule-changes",
+          "app-unified-pwa--background-jobs"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/AuthenticatorSetup",
+      "page": 20413,
+      "node": 12763,
+      "summary": "Use local fixtures only in stories.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "AuthenticatorSetup",
+        "stories": [
+          "identity-authenticator-and-secrets--enrollment",
+          "app-unified-pwa--security-enrollment"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/OneTimeSecret",
+      "page": 20413,
+      "node": 10101,
+      "summary": "Never use live secrets in fixtures.",
+      "variantCount": 3,
+      "axes": {
+        "state": ["visible", "copied", "hidden"]
+      },
+      "figcraftProperties": {
+        "Feedback": "text",
+        "Hidden message": "text",
+        "Secret": "text",
+        "Title": "text"
+      },
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "OneTimeSecret",
+        "stories": ["identity-authenticator-and-secrets--one-time-token"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/Reauthenticate",
+      "page": 20413,
+      "node": 12941,
+      "summary": "Scoped step-up, not a second session.",
+      "variantCount": 2,
+      "axes": {
+        "viewport": ["desktop", "mobile"]
+      },
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "Reauthenticate",
+        "stories": ["identity-access-gates--scoped-verification"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/RecoveryCodes",
+      "page": 20413,
+      "node": 12794,
+      "summary": "One-time display and manual copy fallback.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "RecoveryCodes",
+        "stories": [
+          "identity-authenticator-and-secrets--recovery-kit",
+          "app-unified-pwa--security-enrollment"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/SignIn",
+      "page": 20413,
+      "node": 12737,
+      "summary": "Unified sign-in surface.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "SignIn",
+        "stories": [
+          "identity-access-gates--sign-in-flow",
+          "app-unified-pwa--verified-entry"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Auth/Unavailable",
+      "page": 20413,
+      "node": 12942,
+      "summary": "Do not reveal private data until verified.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "AuthUnavailable",
+        "stories": ["identity-access-gates--unverified-session"]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Security/Administration",
+      "page": 20413,
+      "node": 13000,
+      "summary": "Role-gated in UI and enforced server-side.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "SecurityAdministration",
+        "stories": [
+          "security-access-management--administrator-access",
+          "app-unified-pwa--administrator-access"
+        ]
+      },
+      "sourceReferences": []
+    },
+    {
+      "name": "Security/Sessions",
+      "page": 20413,
+      "node": 12970,
+      "summary": "One session, not global sign-out.",
+      "variantCount": 1,
+      "axes": {},
+      "figcraftProperties": {},
+      "runtime": {
+        "status": "implemented",
+        "import": "@doughbox/design-system",
+        "export": "SecuritySessions",
+        "stories": [
+          "security-access-management--device-sessions",
+          "app-unified-pwa--device-security"
+        ]
+      },
+      "sourceReferences": ["doughbox:web/src/pages/dashboard/security.tsx"]
+    }
+  ],
+  "icons": [
+    {
+      "name": "Icon/ArrowClockwise/regular",
+      "node": 9392,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowDownLeft/bold",
+      "node": 103,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowDownLeft/success-muted",
+      "node": 170,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowLeft/regular",
+      "node": 118,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowUpRight/bold",
+      "node": 106,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowUpRight/destructive-muted",
+      "node": 172,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsDownUp/fill",
+      "node": 48,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsDownUp/light",
+      "node": 30,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsLeftRight/bold",
+      "node": 109,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsLeftRight/fill",
+      "node": 15292,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsLeftRight/light",
+      "node": 15280,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsLeftRight/primary",
+      "node": 174,
+      "page": 23
+    },
+    {
+      "name": "Icon/ArrowsSplit/bold",
+      "node": 135,
+      "page": 23
+    },
+    {
+      "name": "Icon/Bank/light",
+      "node": 15276,
+      "page": 23
+    },
+    {
+      "name": "Icon/Bank/regular",
+      "node": 141,
+      "page": 23
+    },
+    {
+      "name": "Icon/CalendarBlank/bold",
+      "node": 80,
+      "page": 23
+    },
+    {
+      "name": "Icon/CaretCircleLeft/fill",
+      "node": 83,
+      "page": 23
+    },
+    {
+      "name": "Icon/CaretCircleRight/fill",
+      "node": 100,
+      "page": 23
+    },
+    {
+      "name": "Icon/CaretDown/regular",
+      "node": 71,
+      "page": 23
+    },
+    {
+      "name": "Icon/CaretUp/regular",
+      "node": 74,
+      "page": 23
+    },
+    {
+      "name": "Icon/ChartPie/fill",
+      "node": 3861,
+      "page": 23
+    },
+    {
+      "name": "Icon/ChartPie/light",
+      "node": 39,
+      "page": 23
+    },
+    {
+      "name": "Icon/Check/regular",
+      "node": 77,
+      "page": 23
+    },
+    {
+      "name": "Icon/CheckCircle/bold",
+      "node": 3870,
+      "page": 23
+    },
+    {
+      "name": "Icon/Clock/regular",
+      "node": 9386,
+      "page": 23
+    },
+    {
+      "name": "Icon/Copy/outline",
+      "node": 15440,
+      "page": 23
+    },
+    {
+      "name": "Icon/CreditCard/regular",
+      "node": 147,
+      "page": 23
+    },
+    {
+      "name": "Icon/Download/outline",
+      "node": 15452,
+      "page": 23
+    },
+    {
+      "name": "Icon/Eye/outline",
+      "node": 15444,
+      "page": 23
+    },
+    {
+      "name": "Icon/FunnelSimple/regular",
+      "node": 15456,
+      "page": 23
+    },
+    {
+      "name": "Icon/Gear/fill",
+      "node": 3867,
+      "page": 23
+    },
+    {
+      "name": "Icon/Gear/light",
+      "node": 42,
+      "page": 23
+    },
+    {
+      "name": "Icon/Info/regular",
+      "node": 9395,
+      "page": 23
+    },
+    {
+      "name": "Icon/LineSegments/fill",
+      "node": 3864,
+      "page": 23
+    },
+    {
+      "name": "Icon/LineSegments/light",
+      "node": 36,
+      "page": 23
+    },
+    {
+      "name": "Icon/List/fill",
+      "node": 68,
+      "page": 23
+    },
+    {
+      "name": "Icon/MagnifyingGlass/regular",
+      "node": 153,
+      "page": 23
+    },
+    {
+      "name": "Icon/More/outline",
+      "node": 15448,
+      "page": 23
+    },
+    {
+      "name": "Icon/Next/outline",
+      "node": 15460,
+      "page": 23
+    },
+    {
+      "name": "Icon/PiggyBank/regular",
+      "node": 144,
+      "page": 23
+    },
+    {
+      "name": "Icon/Plus/regular",
+      "node": 112,
+      "page": 23
+    },
+    {
+      "name": "Icon/PlusCircle/bold",
+      "node": 15011,
+      "page": 23
+    },
+    {
+      "name": "Icon/PortfolioReturn/negative",
+      "node": 15299,
+      "page": 23
+    },
+    {
+      "name": "Icon/PortfolioReturn/positive",
+      "node": 15296,
+      "page": 23
+    },
+    {
+      "name": "Icon/Previous/outline",
+      "node": 15464,
+      "page": 23
+    },
+    {
+      "name": "Icon/ShieldCheck/light",
+      "node": 15284,
+      "page": 23
+    },
+    {
+      "name": "Icon/SignOut/light",
+      "node": 45,
+      "page": 23
+    },
+    {
+      "name": "Icon/SpinnerGap/regular",
+      "node": 9383,
+      "page": 23
+    },
+    {
+      "name": "Icon/SquaresFour/fill",
+      "node": 65,
+      "page": 23
+    },
+    {
+      "name": "Icon/SquaresFour/light",
+      "node": 33,
+      "page": 23
+    },
+    {
+      "name": "Icon/TrendUp/regular",
+      "node": 150,
+      "page": 23
+    },
+    {
+      "name": "Icon/UploadSimple/regular",
+      "node": 9380,
+      "page": 23
+    },
+    {
+      "name": "Icon/Users/light",
+      "node": 15288,
+      "page": 23
+    },
+    {
+      "name": "Icon/Wallet/regular",
+      "node": 138,
+      "page": 23
+    },
+    {
+      "name": "Icon/WarningCircle/regular",
+      "node": 9389,
+      "page": 23
+    },
+    {
+      "name": "Icon/X/regular",
+      "node": 115,
+      "page": 23
+    },
+    {
+      "name": "Icon/XCircle/bold",
+      "node": 3873,
+      "page": 23
+    }
+  ],
+  "iconPolicy": "Use @phosphor-icons/react at the matching weight. Semantic glyphs also use the listed ink roles.",
+  "aliases": {
+    "AllocationChart": "Chart/Allocation",
+    "CategoryAllocation": "Chart/CategoryAllocation",
+    "ChartTooltip": "Chart/Tooltip",
+    "Doughbox/Auth/AuthenticatorSetup": "Auth/AuthenticatorSetup",
+    "Doughbox/Auth/Reauthentication": "Auth/Reauthenticate",
+    "Doughbox/Auth/RecoveryCodes": "Auth/RecoveryCodes",
+    "Doughbox/Auth/SignIn": "Auth/SignIn",
+    "Doughbox/Auth/Unavailable": "Auth/Unavailable",
+    "Doughbox/ImportMatchReview": "Import/AmbiguityReview",
+    "Doughbox/InstrumentCost": "Tax/InstrumentCost",
+    "Doughbox/ManualHolding": "Portfolio/ManualHolding",
+    "Doughbox/Navigation/BrowseAll": "Navigation/Main",
+    "Doughbox/Navigation/MobileDock": "Navigation/Main",
+    "Doughbox/Navigation/SectionTabs": "Navigation/Tabs",
+    "Doughbox/Navigation/Sidebar": "Navigation/Main",
+    "Doughbox/OrderLine": "Trade/OrderLine",
+    "Doughbox/PieConfigurationDiff": "Trade/AllocationDiff",
+    "Doughbox/PieDeletionConfirmation": "Trade/DeletionAttestation",
+    "Doughbox/PortfolioMetric": "Portfolio/Metric",
+    "Doughbox/Security/AccountAdministration": "Security/Administration",
+    "Doughbox/Security/Sessions": "Security/Sessions",
+    "Doughbox/TaxSummary": "Tax/Summary",
+    "Doughbox/TaxTransactionDetail": "Tax/TransactionDetail",
+    "Doughbox/TimelineItem": "Investment/Event",
+    "Doughbox/TradeProposal": "Trade/Proposal",
+    "ExactNumberField": "Field/ExactDecimal",
+    "FileUploader": "Import/FileUploader",
+    "ImportQueue/Row": "Import/QueueRow",
+    "Input": "Field/InputGroup",
+    "Instrument/SearchResult": "Combobox/Option",
+    "Investment/ActivityBars": "Chart/InvestmentActivity",
+    "Investment/ConvictionScatter": "Chart/ConvictionScatter",
+    "Investment/HoldingsBarList": "Chart/HoldingsRank",
+    "Investment/PnlHistory": "Chart/PnlHistory",
+    "JobStatusCard": "Operations/JobStatus",
+    "MobileMenu": "Navigation/Main",
+    "NetWorth": "Chart/NetWorth",
+    "NumberInput": "Field/ExactDecimal",
+    "OneTimeSecret": "Auth/OneTimeSecret",
+    "Price/Provenance": "Operations/PriceProvenance",
+    "Scheduler/Card": "Operations/Scheduler",
+    "Select Options": "Select/Menu",
+    "Sidebar": "Navigation/Main",
+    "Skeleton/Default": "Skeleton/Block",
+    "Skeleton/Loading pattern": "Skeleton/Block",
+    "SpendPerPeriod": "Chart/Spend",
+    "Tabs": "Navigation/Tabs",
+    "Toggle": "Field/Switch"
+  },
+  "patterns": [
+    {
+      "name": "Unified app shell",
+      "node": 21019,
+      "exports": ["Theme", "AppShell"],
+      "stories": [
+        "app-unified-pwa--ios-activity",
+        "app-unified-pwa--android-offline",
+        "app-unified-pwa--desktop-activity",
+        "app-unified-pwa--desktop-rail-and-more",
+        "app-unified-pwa--keyboard-editing",
+        "app-unified-pwa--holdings-directory-view",
+        "app-unified-pwa--import-inbox",
+        "app-unified-pwa--statement-files",
+        "app-unified-pwa--tax-preparation-report",
+        "app-unified-pwa--trade-review",
+        "app-unified-pwa--background-jobs",
+        "app-unified-pwa--device-security",
+        "app-unified-pwa--security-enrollment",
+        "app-unified-pwa--administrator-access",
+        "app-unified-pwa--verified-entry"
+      ]
+    },
+    {
+      "name": "Expense draft sheet",
+      "node": 21398,
+      "exports": [
+        "Overlay",
+        "Field",
+        "TextInput",
+        "DecimalInput",
+        "Select",
+        "TimeField",
+        "Button"
+      ],
+      "stories": ["app-unified-pwa--save-expense-draft"]
+    },
+    {
+      "name": "Mixed history",
+      "node": 19743,
+      "dark": 20031,
+      "exports": ["ActivityTimeline"],
+      "stories": ["finance-activity-and-balances--mixed-history"]
+    },
+    {
+      "name": "Desktop accounts",
+      "node": 21167,
+      "exports": ["AppShell", "AccountBalance"],
+      "stories": ["app-unified-pwa--desktop-rail-and-more"]
+    },
+    {
+      "name": "Desktop activity ledger",
+      "node": 21512,
+      "exports": ["AppShell", "ActivityTimeline", "Receipt"],
+      "stories": ["app-unified-pwa--desktop-activity"]
+    },
+    {
+      "name": "Native single date input",
+      "node": null,
+      "exports": ["DateField"],
+      "stories": ["fields-controls--native-date"]
+    },
+    {
+      "name": "Typography",
+      "node": 471,
+      "exports": ["Heading"],
+      "stories": [
+        "foundations-theme-and-type--roles",
+        "foundations-theme-and-type--type-scale",
+        "foundations-theme-and-type--typeface-stack"
+      ]
+    },
+    {
+      "name": "Dark recurring ledger palette",
+      "node": 17464,
+      "exports": ["Theme", "Card", "Tabs", "Amount"],
+      "stories": ["foundations-theme-and-type--dark-ledger"]
+    }
+  ]
+}

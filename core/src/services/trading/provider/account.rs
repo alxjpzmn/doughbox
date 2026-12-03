@@ -9,7 +9,6 @@ impl BrokerClient {
     async fn account_get(&self, path: &str, bucket: &str) -> anyhow::Result<Value> {
         let request = self.request(Method::GET, path);
         self.admit(bucket, true).await?;
-        self.authorize(true).await?;
         let response = request.send().await
             .map_err(|_| anyhow::anyhow!("Trading 212 account state could not be read"))?;
         let observed = self.observe(bucket, response.status(), response.headers()).await;

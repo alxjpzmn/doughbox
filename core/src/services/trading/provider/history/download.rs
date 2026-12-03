@@ -161,7 +161,8 @@ async fn download(value: &str) -> Result<Vec<u8>> {
     if response.status().is_redirection() {
         bail!("Report download redirects are not permitted");
     }
-    ensure!(response.status().is_success(), "Report download failed (HTTP {})", response.status().as_u16());
+    ensure!(response.status() == reqwest::StatusCode::OK, "Report download failed (HTTP {})", response.status().as_u16());
+    ensure!(!response.headers().contains_key(reqwest::header::CONTENT_RANGE), "Report download returned a partial representation");
     limited_body(response, MAX_REPORT_BYTES).await.map_err(|error| {
         if error.is::<ResponseTooLarge>() {
             ReportTooLarge.into()
@@ -245,6 +246,11 @@ mod tests {
             .route("/redirect", get(|| async {
                 (StatusCode::FOUND, [(header::LOCATION, "/report?signature=secret")])
             }))
+            .route("/partial", get(|| async {
+                // A byte range ending at a record boundary is still a valid CSV.
+                let prefix = "Time,Action\n2026-01-01,Deposit\n";
+                (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, format!("bytes 0-{}/1000", prefix.len() - 1))], prefix)
+            }))
             .route("/large", get(|| async {
                 Response::builder().header(header::CONTENT_LENGTH, MAX_REPORT_BYTES + 1)
                     .body(Body::from(vec![0_u8; MAX_REPORT_BYTES + 1])).unwrap()
@@ -278,6 +284,9 @@ mod tests {
         let error = download_report(&format!("{origin}/redirect?signature=secret")).await.unwrap_err();
         assert!(error.to_string().contains("redirect"));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let error = download_report(&format!("{origin}/partial?signature=secret")).await.unwrap_err();
+        assert!(error.to_string().contains("HTTP 206"));
+        assert!(!format!("{error:#}").contains("secret"));
         for path in ["large", "chunked"] {
             let error = download_report(&format!("{origin}/{path}?signature=secret")).await.unwrap_err();
             assert!(error.is::<ReportTooLarge>());

@@ -1,16 +1,18 @@
 use std::fmt;
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use super::BrokerClient;
-use crate::services::trading::rate_limits::BrokerRateLimited;
+use crate::services::{shared::http::{limited_body, ResponseTooLarge}, trading::rate_limits::BrokerRateLimited};
 
 pub(crate) mod download;
 
 const EXPORT_PATH: &str = "/equity/history/exports";
+const MAX_HISTORY_JSON_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FORBIDDEN_PREFIX: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,8 +130,16 @@ impl HistoryHttpError {
         }
     }
 
+    fn transport(message: &'static str) -> Self {
+        Self { status: 0, code: "transport_error", message: message.into() }
+    }
+
+    pub(crate) fn is_retryable(&self) -> bool {
+        self.code == "transport_error" || self.status == 408 || (500..600).contains(&self.status)
+    }
+
     pub(crate) fn forbidden(body: &[u8]) -> Self {
-        let text = String::from_utf8_lossy(&body[..body.len().min(4096)]);
+        let text = String::from_utf8_lossy(&body[..body.len().min(MAX_FORBIDDEN_PREFIX)]);
         let lower = text.to_ascii_lowercase();
         if lower.contains("not-available-in-demo-account") {
             return Self {
@@ -178,7 +188,7 @@ impl HistoryHttpError {
 fn missing_scope(body: &str) -> Option<String> {
     let start = body.find("Scope(")? + "Scope(".len();
     let end = body[start..].find(") missing")?;
-    let scope = &body[start..start + end];
+    let scope = body[start..start + end].trim();
     if (1..=80).contains(&scope.len()) && scope.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'-')) {
         Some(scope.to_owned())
     } else {
@@ -208,15 +218,13 @@ impl BrokerClient {
             time_from: normalized_time(from).to_rfc3339_opts(SecondsFormat::Micros, true),
             time_to: normalized_time(to).to_rfc3339_opts(SecondsFormat::Micros, true),
         });
-        let response = self.history_response(request, "export_create").await?;
-        let report: CreatedReport = self.history_json(response).await?;
+        let report: CreatedReport = self.history_json(request, "export_create").await?;
         Ok(report.report_id)
     }
 
     pub async fn history_reports(&self) -> Result<Vec<HistoryReport>> {
         let request = self.request(Method::GET, EXPORT_PATH);
-        let response = self.history_response(request, "export_status").await?;
-        self.history_json(response).await
+        self.history_json(request, "export_status").await
     }
 
     pub async fn history_activity_page(&self, path: &str) -> Result<HistoryActivityPage> {
@@ -225,58 +233,73 @@ impl BrokerClient {
             anyhow::bail!("Trading 212 history page is outside the history API");
         }
         let request = self.request(Method::GET, path);
-        let response = self.history_response(request, "order_history").await?;
-        let page: serde_json::Value = self.history_json(response).await?;
-        let items = page.get("items").and_then(serde_json::Value::as_array).cloned()
-            .ok_or_else(|| HistoryHttpError::invalid_schema(StatusCode::OK))?;
-        let next_page_path = page.get("nextPagePath").and_then(serde_json::Value::as_str).map(str::to_owned);
+        let mut page: serde_json::Map<String, serde_json::Value> = self.history_json(request, super::get_bucket(path)?).await?;
+        let Some(serde_json::Value::Array(items)) = page.remove("items") else {
+            return Err(HistoryHttpError::invalid_schema(StatusCode::OK).into());
+        };
+        let next_page_path = match page.remove("nextPagePath") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(path)) => Some(path),
+            _ => return Err(HistoryHttpError::invalid_schema(StatusCode::OK).into()),
+        };
         Ok(HistoryActivityPage { items, next_page_path })
     }
 
-
-    async fn history_response(&self, request: RequestBuilder, bucket: &str) -> Result<Response> {
+    async fn history_json<T: DeserializeOwned>(&self, request: RequestBuilder, bucket: &str) -> Result<T> {
         // Export creation is financially read-only, despite its POST method.
         self.admit(bucket, true).await?;
-        self.authorize(true).await?;
-        let response = request.send().await
-            .map_err(|_| anyhow!("Trading 212 history service could not be reached. The report request may not have been acknowledged."))?;
-        // Observe even a failed response or a response to a revoked connection.
-        let observed = self.observe(bucket, response.status(), response.headers()).await;
-        let authorized = self.authorize(true).await;
+        let mut response = request.send().await
+            .map_err(|_| HistoryHttpError::transport("Trading 212 history service could not be reached. The report request may not have been acknowledged."))?;
+        let status = response.status();
+        // Consume the body while recording the headers: a database wait must
+        // not let a response (especially an export acknowledgement) time out.
+        let headers = std::mem::take(response.headers_mut());
+        let (observed, body) = tokio::join!(self.observe(bucket, status, &headers), history_body(response));
         let retry_after_seconds = observed?;
-        authorized?;
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        self.authorize(true).await?;
+        if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(BrokerRateLimited { retry_after_seconds }.into());
         }
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.bytes().await.unwrap_or_default();
-            if status == StatusCode::FORBIDDEN {
-                return Err(HistoryHttpError::forbidden(&body).into());
-            }
-            return Err(HistoryHttpError::response(status).into());
-        }
-        Ok(response)
+        let body = body?;
+        // Do not retain serde errors: they may contain signed URLs or payload data.
+        serde_json::from_slice(&body).map_err(|_| HistoryHttpError::invalid_schema(status).into())
     }
+}
 
-    async fn history_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
-        let status = response.status();
-        // Separate interrupted transport from a complete but invalid schema.
-        // Never retain reqwest/serde errors, which may expose URLs or payloads.
-        let body = response.bytes().await
-            .map_err(|_| anyhow!("Trading 212 history response could not be read completely."))?;
-        let value = serde_json::from_slice(&body)
-            .map_err(|_| HistoryHttpError::invalid_schema(status))?;
-        self.authorize(true).await?;
-        Ok(value)
+async fn history_body(mut response: Response) -> Result<Vec<u8>> {
+    let status = response.status();
+    if status == StatusCode::FORBIDDEN {
+        // Only this prefix is needed to classify permission failures. Do not
+        // consume the remainder or wait for a never-ending error document.
+        let mut prefix = Vec::new();
+        while prefix.len() < MAX_FORBIDDEN_PREFIX {
+            let Ok(Some(chunk)) = response.chunk().await else { break };
+            let take = chunk.len().min(MAX_FORBIDDEN_PREFIX - prefix.len());
+            prefix.extend_from_slice(&chunk[..take]);
+        }
+        return Err(HistoryHttpError::forbidden(&prefix).into());
     }
+    if !status.is_success() {
+        return Err(HistoryHttpError::response(status).into());
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        return Err(HistoryHttpError::invalid_schema(status).into());
+    }
+    limited_body(response, MAX_HISTORY_JSON_BYTES).await.map_err(|error| {
+        if error.is::<ResponseTooLarge>() {
+            HistoryHttpError::invalid_schema(status).into()
+        } else {
+            HistoryHttpError::transport("Trading 212 history response could not be read completely.").into()
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::{borrow::Cow, sync::{Arc, Mutex}, time::Duration};
 
-    use axum::{body::{to_bytes, Body}, extract::{Request, State}, http::HeaderMap, response::IntoResponse, Router};
+    use axum::{body::{to_bytes, Body, Bytes}, extract::{Request, State}, http::HeaderMap, response::IntoResponse, Router};
+    use futures::{stream, FutureExt, StreamExt};
     use serde_json::{json, Value};
     use tokio::task::JoinHandle;
 
@@ -292,7 +315,7 @@ mod tests {
     struct FixtureState {
         status: StatusCode,
         headers: HeaderMap,
-        body: String,
+        body: Box<dyn Fn() -> Body + Send + Sync>,
         requests: Arc<Mutex<Vec<CapturedRequest>>>,
     }
 
@@ -309,6 +332,11 @@ mod tests {
     }
 
     async fn fixture(status: StatusCode, headers: HeaderMap, body: String) -> Fixture {
+        let bytes = Bytes::from(body);
+        fixture_body(status, headers, move || Body::from(bytes.clone())).await
+    }
+
+    async fn fixture_body(status: StatusCode, headers: HeaderMap, body: impl Fn() -> Body + Send + Sync + 'static) -> Fixture {
         async fn reply(State(state): State<Arc<FixtureState>>, request: Request) -> axum::response::Response {
             let (parts, body) = request.into_parts();
             let body = to_bytes(body, 16 * 1024).await.unwrap().to_vec();
@@ -317,11 +345,11 @@ mod tests {
                 path: parts.uri.path().to_owned(),
                 body,
             });
-            (state.status, state.headers.clone(), Body::from(state.body.clone())).into_response()
+            (state.status, state.headers.clone(), (state.body)()).into_response()
         }
         let requests = Arc::new(Mutex::new(Vec::new()));
         let app = Router::new().fallback(reply).with_state(Arc::new(FixtureState {
-            status, headers, body, requests: requests.clone(),
+            status, headers, body: Box::new(body), requests: requests.clone(),
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = Cow::Owned(format!("http://{}/api/v0", listener.local_addr().unwrap()));
@@ -487,6 +515,7 @@ mod tests {
                 let typed = error.downcast_ref::<HistoryHttpError>().unwrap();
                 assert_eq!(typed.status, status.as_u16());
                 assert_eq!(typed.code, code);
+                assert_eq!(typed.is_retryable(), matches!(status, StatusCode::REQUEST_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE));
                 if status == StatusCode::FORBIDDEN {
                     assert!(!typed.message.contains("history/export access"));
                     assert!(typed.allows_history_list_fallback());
@@ -506,13 +535,94 @@ mod tests {
         assert_eq!(demo.code, "export_unavailable_demo");
         assert!(demo.allows_history_list_fallback());
         assert!(!demo.message.contains("Enable history"));
-        let scope = HistoryHttpError::forbidden(br#"Scope(history:orders) missing for API key"#);
+        let scope = HistoryHttpError::forbidden(br#"Scope( history:orders ) missing for API key"#);
         assert!(scope.denies_history_lists());
         assert!(scope.message.contains("history:orders"));
         assert!(!scope.message.contains("history-fixture-secret"));
         let edge = HistoryHttpError::forbidden(b"<html>Access Denied cloudflare</html>");
         assert_eq!(edge.code, "broker_edge_blocked");
         assert!(edge.allows_history_list_fallback());
+    }
+
+    #[tokio::test]
+    async fn activity_page_rejects_non_string_cursors_before_exposing_items() {
+        let path = "/equity/history/orders?limit=50";
+        for invalid in [json!(1234), json!({"cursor":"1234"}), json!(true), json!([])] {
+            let page = json!({"items":[{"order":{"id":123}}], "nextPagePath":invalid});
+            let fixture = fixture(StatusCode::OK, HeaderMap::new(), page.to_string()).await;
+            let error = fixture.broker.history_activity_page(path).await.err().unwrap();
+            let http = error.downcast_ref::<HistoryHttpError>().unwrap();
+            assert_eq!(http.code, "invalid_schema");
+            assert!(!http.is_retryable());
+        }
+        for (page, expected) in [
+            (json!({"items":[]}), None),
+            (json!({"items":[], "nextPagePath":null}), None),
+            (json!({"items":[], "nextPagePath":"?cursor=1234"}), Some("?cursor=1234")),
+        ] {
+            let fixture = fixture(StatusCode::OK, HeaderMap::new(), page.to_string()).await;
+            assert_eq!(fixture.broker.history_activity_page(path).await.unwrap().next_page_path.as_deref(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn structured_history_enforces_its_limit_even_without_content_length() {
+        let chunks = MAX_HISTORY_JSON_BYTES / 8192;
+        let fixed = fixture(StatusCode::OK, HeaderMap::new(),
+            format!("{{\"items\":[]}}{}", " ".repeat(MAX_HISTORY_JSON_BYTES))).await;
+        let chunked = fixture_body(StatusCode::OK, HeaderMap::new(), move || {
+            let body = std::iter::once(Bytes::from_static(br#"{"items":[]}"#))
+                .chain((0..chunks).map(|_| Bytes::from_static(&[b' '; 8192])));
+            Body::from_stream(stream::iter(body.map(Ok::<_, std::io::Error>)))
+        }).await;
+        for fixture in [fixed, chunked] {
+            let error = fixture.broker.history_activity_page("/equity/history/dividends").await.err().unwrap();
+            let http = error.downcast_ref::<HistoryHttpError>().unwrap();
+            assert_eq!(http.code, "invalid_schema");
+            assert!(!http.is_retryable());
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_errors_read_only_the_prefix_and_other_errors_need_no_body() {
+        for status in [StatusCode::FORBIDDEN, StatusCode::SERVICE_UNAVAILABLE] {
+            let fixture = fixture_body(status, HeaderMap::new(), || {
+                let mut prefix = b"Scope( history:transactions ) missing for API key".to_vec();
+                prefix.resize(MAX_FORBIDDEN_PREFIX, b' ');
+                Body::from_stream(stream::iter([Ok::<_, std::io::Error>(Bytes::from(prefix))])
+                    .chain(stream::pending()))
+            }).await;
+            let response = fixture.broker.request(Method::GET, EXPORT_PATH).send().await.unwrap();
+            let error = if status == StatusCode::FORBIDDEN {
+                tokio::time::timeout(Duration::from_secs(1), history_body(response)).await
+                    .expect("must finish from the prefix without waiting for EOF").unwrap_err()
+            } else {
+                history_body(response).now_or_never().expect("non-403 should not poll the body").unwrap_err()
+            };
+            let http = error.downcast_ref::<HistoryHttpError>().unwrap();
+            if status == StatusCode::FORBIDDEN {
+                assert_eq!(http.code, "missing_scope");
+                assert!(!http.allows_history_list_fallback());
+                assert!(!http.is_retryable());
+            } else {
+                assert!(http.is_retryable());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_history_page_is_retryable_not_a_schema_failure() {
+        let fixture = fixture_body(StatusCode::OK, HeaderMap::new(), || {
+            Body::from_stream(stream::iter([
+                Ok(Bytes::from_static(br#"{"items":["#)),
+                Err(std::io::Error::other("sensitive transport failure")),
+            ]))
+        }).await;
+        let error = fixture.broker.history_activity_page("/equity/history/transactions").await.err().unwrap();
+        let http = error.downcast_ref::<HistoryHttpError>().unwrap();
+        assert!(http.is_retryable());
+        assert_eq!(http.code, "transport_error");
+        assert!(!format!("{error:#}").contains("sensitive"));
     }
 
     #[tokio::test]

@@ -455,15 +455,15 @@ mod tests {
         assert_eq!(scheduled.started_at, Some(now));
         assert!(scheduled.from_date.is_none());
         assert!(scheduled.until_date.is_none());
-        let next = Some(now + TimeDelta::weeks(1));
-        assert_eq!(scheduled.next_refresh_at, next);
+        let next = now + TimeDelta::weeks(1);
+        assert_eq!(scheduled.next_refresh_at, Some(next));
         let loser = if a { &mut replica } else { &mut *owner };
         assert!(!try_claim_scheduled(user_id, loser, "taxation", now).await.unwrap());
         let (claimed, coalesced) = try_claim(user_id, loser, "taxation", Some(from), Some(until)).await.unwrap();
         assert!(!claimed);
         assert!(coalesced.from_date.is_none());
         assert!(coalesced.until_date.is_none());
-        assert_eq!(coalesced.next_refresh_at, next);
+        assert_eq!(coalesced.next_refresh_at, Some(next));
         let winner = if a { &mut *owner } else { &mut replica };
         finish(user_id, winner, "taxation", Some("Taxation recalculation failed.")).await.unwrap();
         unlock(user_id, winner, "taxation").await.unwrap();
@@ -471,9 +471,9 @@ mod tests {
         assert!(!try_claim_scheduled(user_id, owner, "taxation", now).await.unwrap());
         let failed = stored_status(user_id, &replica, "taxation").await;
         assert_eq!(failed.status, "failed");
-        assert_eq!(failed.next_refresh_at, next);
+        assert_eq!(failed.next_refresh_at, Some(next));
         assert_eq!(failed.last_success_at, scheduled.last_success_at);
-        assert!(try_claim_scheduled(user_id, owner, "taxation", next.unwrap()).await.unwrap());
+        assert!(try_claim_scheduled(user_id, owner, "taxation", next).await.unwrap());
         finish(user_id, owner, "taxation", None).await.unwrap();
         unlock(user_id, owner, "taxation").await.unwrap();
 
@@ -520,7 +520,7 @@ mod tests {
         );
         saved.unwrap();
         assert!(claim.unwrap());
-        assert_eq!(stored_status(user_id, &replica, "taxation").await.next_refresh_at, next);
+        assert_eq!(stored_status(user_id, &replica, "taxation").await.next_refresh_at, Some(next));
         // Pausing active work only clears its deadline, never its status/range.
         let paused = update_schedule(user_id, &replica, "taxation", false, "weekly").await.unwrap();
         assert_eq!(paused.status, "running");

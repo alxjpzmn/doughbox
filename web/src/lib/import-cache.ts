@@ -1,7 +1,7 @@
 import { BASE_URL } from '@/lib/http';
 
 const importedEndpoints = [
-  'timeline', 'instruments', 'brokers', 'prices', 'portfolio', 'positions', 'trades',
+  'timeline', 'instruments', 'brokers', 'prices', 'portfolio', 'positions', 'trades', 'assets',
   'buy-ins', 'dividends', 'interest', 'fx-conversions', 'performance',
   'performance_overview', 'past_performance', 'taxation', 'data-imports',
 ].map(endpoint => `${BASE_URL}/${endpoint}`);

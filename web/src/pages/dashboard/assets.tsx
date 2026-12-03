@@ -6,9 +6,7 @@ import {
   CoinsIcon,
   ClockCounterClockwiseIcon,
   BankIcon,
-  CircleNotchIcon,
   PencilIcon,
-  PercentIcon,
   PlusIcon,
   ArchiveIcon,
   WarningIcon,
@@ -18,27 +16,10 @@ import { Controller, useForm } from "react-hook-form"
 import useSWR, { useSWRConfig } from "swr"
 import * as yup from "yup"
 
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
+  Amount, Button, Card, Confirmation, DatePicker, DecimalInput, EmptyState, Field, Heading,
+  IconButton, InlineAlert, MetadataList, Overlay, Select, Skeleton, StatusBadge, TextInput,
+} from "@doughbox/design-system"
 import { Disclaimer } from "@/components/composite/disclaimer"
 import { currencyOptions, isEcbCurrency } from "@/lib/currencies"
 import { BASE_URL, fetcher, sendMutateRequest } from "@/lib/http"
@@ -103,6 +84,7 @@ const assetDefaults: Record<AssetClass, { currency: string; unitLabel: string; r
 }
 
 const today = () => format(new Date(), "yyyy-MM-dd")
+const decimalSyntax = /^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/
 const toApiDate = (value: string) => new Date(`${value}T00:00:00`)
 const toFormDate = (value: Date) => format(new Date(value), "yyyy-MM-dd")
 const optionalValue = (value: string) => value.trim() || undefined
@@ -121,32 +103,11 @@ const getErrorMessage = (error: unknown) => {
   return "The request could not be completed. Please try again."
 }
 
-const FormMessage = ({ message }: { message?: string }) =>
-  message ? <p role="alert" className="text-destructive-foreground text-xs leading-relaxed">{message}</p> : null
-
-const CurrencySelect = ({
-  id,
-  value,
-  onChange,
-  invalid,
-}: {
-  id: string
-  value: string
-  onChange: (value: string) => void
-  invalid?: boolean
-}) => (
-  <Select value={value} onValueChange={onChange}>
-    <SelectTrigger id={id} aria-invalid={invalid}>
-      <SelectValue />
-    </SelectTrigger>
-    <SelectContent>
-      {currencyOptions(value).map((currency) => (
-        <SelectItem key={currency.code} value={currency.code}>
-          {currency.code} · {currency.name}
-        </SelectItem>
-      ))}
-    </SelectContent>
-  </Select>
+const CurrencySelect = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+  <Select value={value} onValueChange={onChange} options={currencyOptions(value).map(currency => ({
+    value: currency.code,
+    label: `${currency.code} · ${currency.name}`,
+  }))} />
 )
 
 interface AssetFormValues {
@@ -172,7 +133,7 @@ const assetSchema: yup.ObjectSchema<AssetFormValues> = yup.object({
       if (this.parent.asset_class !== AssetClass.CashAccount && value === "") return true
       if (value === "") return this.createError({ message: "Current rate is required for cash accounts" })
       const number = Number(value)
-      return Number.isFinite(number) && number >= 0 && number <= 100
+      return decimalSyntax.test(value) && Number.isFinite(number) && number >= 0 && number <= 100
     }),
 })
 
@@ -261,131 +222,75 @@ const AssetFormDialog = ({ asset, open, onOpenChange, onMutated }: AssetFormDial
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{asset ? "Edit holding" : "Add a manual holding"}</DialogTitle>
-          <DialogDescription>
-            {asset
-              ? "Update its display details and current rate. Currency cannot change after activity is recorded."
-              : "Choose the ledger behavior that matches what you own."}
-          </DialogDescription>
-        </DialogHeader>
+    <Overlay open={open} onOpenChange={onOpenChange}
+      initialFocus={() => document.getElementById("asset-name")}
+      title={asset ? "Edit holding" : "Add a manual holding"}
+      description={asset
+        ? "Update its display details and current rate. Currency cannot change after activity is recorded."
+        : "Choose the ledger behavior that matches what you own."}
+      footer={<>
+        <Button variant="outline" tone="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button type="submit" form="asset-form" busy={isSubmitting} busyLabel={asset ? "Saving changes…" : "Creating holding…"}>
+          {asset ? "Save changes" : "Create holding"}
+        </Button>
+      </>}
+    >
+      <form id="asset-form" className="space-y-4" onSubmit={handleSubmit(submit)} noValidate>
+        {serverError && <InlineAlert title={serverError} tone="danger" live="assertive" />}
 
-        <form className="space-y-4" onSubmit={handleSubmit(submit)} noValidate>
-          {serverError && (
-            <div role="alert" className="bg-destructive/10 text-destructive-foreground rounded-lg border border-destructive/20 p-3 text-sm">
-              {serverError}
-            </div>
+        {asset ? (
+          <MetadataList compact rows={[{
+            id: "asset-class", term: "Asset class",
+            value: <>{classDetails[assetClass].label}<p className="text-muted-foreground text-xs">{classDetails[assetClass].description}</p></>,
+          }]} />
+        ) : (
+          <Field label="Asset class" hint={classDetails[assetClass].description}>
+            <Controller
+              name="asset_class"
+              control={control}
+              render={({ field }) => (
+                <Select value={field.value} options={Object.values(AssetClass).map(value => ({
+                  value, label: classDetails[value].label,
+                }))} onValueChange={(value) => {
+                  const selectedClass = value as AssetClass
+                  field.onChange(selectedClass)
+                  const defaults = assetDefaults[selectedClass]
+                  setValue("currency", defaults.currency, { shouldValidate: true })
+                  setValue("unit_label", defaults.unitLabel, { shouldValidate: true })
+                  setValue("current_interest_rate_percent", defaults.rate, { shouldValidate: true })
+                }} />
+              )}
+            />
+          </Field>
+        )}
+
+        <Field id="asset-name" label="Name" error={errors.name?.message}>
+          <TextInput placeholder="e.g. Main savings" {...register("name")} />
+        </Field>
+
+        <div className={cn("grid gap-3", !usesCurrencyUnits && "sm:grid-cols-2")}>
+          <Field id="asset-currency" label="Currency" error={errors.currency?.message}>
+            <Controller name="currency" control={control} render={({ field }) =>
+              <CurrencySelect value={field.value} onChange={field.onChange} />
+            } />
+          </Field>
+          {!usesCurrencyUnits && (
+            <Field id="asset-unit" label="Unit label" error={errors.unit_label?.message}>
+              <TextInput placeholder="g, property" {...register("unit_label")} />
+            </Field>
           )}
+        </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="asset-class">Asset class</Label>
-            {asset ? (
-              <div className="bg-muted/60 flex items-center gap-3 rounded-lg border p-3">
-                {(() => {
-                  const AssetIcon = classDetails[asset.asset_class].icon
-                  return <AssetIcon className="size-4" />
-                })()}
-                <span className="text-sm font-medium">{classDetails[asset.asset_class].label}</span>
-              </div>
-            ) : (
-              <Controller
-                name="asset_class"
-                control={control}
-                render={({ field }) => (
-                  <Select
-                    value={field.value}
-                    onValueChange={(value: AssetClass) => {
-                      field.onChange(value)
-                      const defaults = assetDefaults[value]
-                      setValue("currency", defaults.currency, { shouldValidate: true })
-                      setValue("unit_label", defaults.unitLabel, { shouldValidate: true })
-                      setValue("current_interest_rate_percent", defaults.rate, { shouldValidate: true })
-                    }}
-                  >
-                    <SelectTrigger id="asset-class">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.values(AssetClass).map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {classDetails[value].label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
-            )}
-            <p className="text-muted-foreground text-xs">{classDetails[assetClass].description}</p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="asset-name">Name</Label>
-            <Input id="asset-name" placeholder="e.g. Main savings" autoFocus {...register("name")} aria-invalid={!!errors.name} />
-            <FormMessage message={errors.name?.message} />
-          </div>
-
-          <div className={cn("grid gap-3", !usesCurrencyUnits && "sm:grid-cols-2")}>
-            <div className="space-y-2">
-              <Label htmlFor="asset-currency">Currency</Label>
-              <Controller
-                name="currency"
-                control={control}
-                render={({ field }) => (
-                  <CurrencySelect
-                    id="asset-currency"
-                    value={field.value}
-                    onChange={field.onChange}
-                    invalid={!!errors.currency}
-                  />
-                )}
-              />
-              <FormMessage message={errors.currency?.message} />
-            </div>
-            {!usesCurrencyUnits && (
-              <div className="space-y-2">
-                <Label htmlFor="asset-unit">Unit label</Label>
-                <Input id="asset-unit" placeholder="g, property" {...register("unit_label")} aria-invalid={!!errors.unit_label} />
-                <FormMessage message={errors.unit_label?.message} />
-              </div>
-            )}
-          </div>
-
-          {assetClass === AssetClass.CashAccount && (
-            <div className="space-y-2">
-              <Label htmlFor="asset-rate">Current gross annual rate (%)</Label>
-              <div className="relative">
-                <Input
-                  id="asset-rate"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="any"
-                  className="pr-9"
-                  {...register("current_interest_rate_percent")}
-                  aria-invalid={!!errors.current_interest_rate_percent}
-                />
-                <PercentIcon className="text-muted-foreground pointer-events-none absolute right-3 top-2.5 size-4" />
-              </div>
-              <FormMessage message={errors.current_interest_rate_percent?.message} />
-              <p className="text-muted-foreground text-xs">Zero is a valid rate. Saving a change updates this account's rate timestamp.</p>
-            </div>
-          )}
-
-          <DialogFooter className="pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting && <CircleNotchIcon className="animate-spin" />}
-              {asset ? "Save changes" : "Create holding"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        {assetClass === AssetClass.CashAccount && (
+          <Field id="asset-rate" label="Current gross annual rate (%)" error={errors.current_interest_rate_percent?.message}
+            hint="Zero is a valid rate. Saving a change updates this account's rate timestamp.">
+            <Controller name="current_interest_rate_percent" control={control} render={({ field: { onChange, ...field } }) =>
+              <DecimalInput {...field} onValueChange={onChange} unit="%" />
+            } />
+          </Field>
+        )}
+      </form>
+    </Overlay>
   )
 }
 
@@ -623,7 +528,7 @@ const ActivityDialog = ({
   ) => {
     if (optional && value.trim() === "") return true
     const number = Number(value)
-    if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) {
+    if (!decimalSyntax.test(value) || !Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) {
       setError(field, { message: `${label} must be ${allowZero ? "zero or greater" : "greater than zero"}` })
       return false
     }
@@ -764,230 +669,155 @@ const ActivityDialog = ({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{edit ? "Edit activity" : "Record activity"}</DialogTitle>
-          <DialogDescription className="break-words">
-            {asset.name} · {classDetails[asset.asset_class].label}
-          </DialogDescription>
-        </DialogHeader>
+    <Overlay open={open} onOpenChange={onOpenChange}
+      title={edit ? "Edit activity" : "Record activity"}
+      description={`${asset.name} · ${classDetails[asset.asset_class].label}`}
+      footer={<>
+        <Button variant="outline" tone="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button type="submit" form="asset-activity-form" busy={isSubmitting}
+          busyLabel={isLink ? "Linking interest…" : "Saving activity…"}
+          disabled={isLink && (interestLoading || matchingInterest.length === 0)}>
+          {isLink ? "Link interest" : edit ? "Save changes" : "Record activity"}
+        </Button>
+      </>}
+    >
+      <form id="asset-activity-form" className="space-y-4" onSubmit={handleSubmit(submit)} noValidate>
+        {serverError && <InlineAlert title={serverError} tone="danger" live="assertive" />}
 
-        <form className="space-y-4" onSubmit={handleSubmit(submit)} noValidate>
-          {serverError && (
-            <div role="alert" className="bg-destructive/10 text-destructive-foreground rounded-lg border border-destructive/20 p-3 text-sm">
-              {serverError}
-            </div>
-          )}
+        {edit ? (
+          <MetadataList compact rows={[{
+            id: "activity", term: "Activity",
+            value: availableActivityOptions.find(option => option.value === action)?.label,
+          }]} />
+        ) : (
+          <Field id="activity-kind" label="Activity">
+            <Controller name="action" control={control} render={({ field }) =>
+              <Select value={field.value ?? ""} onValueChange={field.onChange} options={availableActivityOptions} />
+            } />
+          </Field>
+        )}
 
-          <div className="space-y-2">
-            <Label htmlFor="activity-kind">Activity</Label>
-            {edit ? (
-              <div className="bg-muted/60 rounded-lg border p-3 text-sm font-medium">
-                {availableActivityOptions.find((option) => option.value === action)?.label}
-              </div>
+        {isInterest && <InlineAlert title="Manually added interest is excluded from automated taxation.">
+          It still contributes to return attribution.
+        </InlineAlert>}
+
+        {isSnapshot && <InlineAlert title="Balance updates are capital-neutral.">
+          Record interest separately so returns are attributed correctly.
+        </InlineAlert>}
+
+        {isLink ? (
+          <div className="space-y-4">
+            <InlineAlert title="Linking only assigns this event to the holding.">Its existing tax behavior remains unchanged.</InlineAlert>
+            {interestLoading ? (
+              <div role="status" aria-label="Loading interest events"><Skeleton className="h-9 w-full" /></div>
+            ) : interestError ? (
+              <InlineAlert title={getErrorMessage(interestError)} tone="danger" live="assertive" />
+            ) : matchingInterest.length === 0 ? (
+              <EmptyState title="No matching unlinked interest">
+                Only unlinked {asset.currency} {asset.asset_class === AssetClass.CashAccount ? "cash" : "private debt"} events can be assigned here.
+              </EmptyState>
             ) : (
-              <Controller
-                name="action"
-                control={control}
-                render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="activity-kind">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {availableActivityOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
+              <Field id="interest-event" label="Existing interest event" error={errors.interest_id?.message}>
+                <Controller name="interest_id" control={control} render={({ field }) =>
+                  <Select value={field.value ?? ""} onValueChange={field.onChange} placeholder="Choose an event" options={matchingInterest.map(record => ({
+                    value: record.id,
+                    label: `${formatDate(new Date(record.date))} · ${formatCurrency(Number(record.amount), record.currency)} · ${record.broker || "Unknown broker"} · ${record.principal || "Unknown"} · ${record.origin} · ${record.tax_treatment}`,
+                  }))} />
+                } />
+              </Field>
             )}
           </div>
+        ) : (
+          <>
+            <Field id="activity-date" label="Date" required error={errors.date?.message}>
+              <Controller name="date" control={control} render={({ field: { onChange, value, ...field } }) =>
+                <DatePicker {...field} value={value ?? ""} onValueChange={onChange} />
+              } />
+            </Field>
 
-          {isInterest && (
-            <div className="text-muted-foreground rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed">
-              Manually added interest is excluded from automated taxation. It still contributes to return attribution.
-            </div>
-          )}
-
-          {isSnapshot && (
-            <div className="text-muted-foreground rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed">
-              Balance updates are capital-neutral. Record interest separately so returns are attributed correctly.
-            </div>
-          )}
-
-          {isLink ? (
-            <div className="space-y-4">
-              <div className="text-muted-foreground rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed">
-                Linking only assigns this event to the holding. Its existing tax behavior remains unchanged.
+            {(isTrade || isValuation) && (
+              <div className={isTrade ? "grid gap-3 sm:grid-cols-2" : undefined}>
+                {isTrade && <Field id="activity-units" label={`Units (${asset.unit_label})`} error={errors.units?.message}>
+                  <Controller name="units" control={control} render={({ field: { onChange, value, ...field } }) =>
+                    <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} />
+                  } />
+                </Field>}
+                <Field id="activity-price" label={isTrade ? `Price per unit (${asset.currency})` : `Current price per ${asset.unit_label} (${asset.currency})`} error={errors.price?.message}>
+                  <Controller name="price" control={control} render={({ field: { onChange, value, ...field } }) =>
+                    <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} />
+                  } />
+                </Field>
               </div>
-              {interestLoading ? (
-                <Skeleton className="h-9 w-full" />
-              ) : interestError ? (
-                <p role="alert" className="text-destructive-foreground text-sm">{getErrorMessage(interestError)}</p>
-              ) : matchingInterest.length === 0 ? (
-                <div className="space-y-1 rounded-lg border p-4">
-                  <p className="text-sm font-medium">No matching unlinked interest</p>
-                  <p className="text-muted-foreground mt-1 text-xs">Only unlinked {asset.currency} {asset.asset_class === AssetClass.CashAccount ? "cash" : "private debt"} events can be assigned here.</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="interest-event">Existing interest event</Label>
-                  <Controller
-                    name="interest_id"
-                    control={control}
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger id="interest-event" aria-invalid={!!errors.interest_id}>
-                          <SelectValue placeholder="Choose an event" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {matchingInterest.map((record) => (
-                            <SelectItem key={record.id} value={record.id}>
-                              {formatDate(new Date(record.date))} · {formatCurrency(Number(record.amount), record.currency)} · {record.broker || "Unknown broker"} · {record.principal || "Unknown"} · {record.origin} · {record.tax_treatment}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                  <FormMessage message={errors.interest_id?.message} />
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="activity-date">Date</Label>
-                <Input id="activity-date" type="date" {...register("date")} aria-invalid={!!errors.date} />
-                <FormMessage message={errors.date?.message} />
+            )}
+
+            {(isTransaction || isInterest) && (
+              <Field id="activity-amount" label={`${isInterest && asset.asset_class === AssetClass.CashAccount ? "Net amount credited" : "Amount"} (${asset.currency})`} error={errors.amount?.message}>
+                <Controller name="amount" control={control} render={({ field: { onChange, value, ...field } }) =>
+                  <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} />
+                } />
+              </Field>
+            )}
+
+            {isSnapshot && (
+              <Field id="activity-balance" label={`Absolute balance (${asset.currency})`} error={errors.balance?.message}>
+                <Controller name="balance" control={control} render={({ field: { onChange, value, ...field } }) =>
+                  <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} />
+                } />
+              </Field>
+            )}
+
+            {asset.currency !== "EUR" && (
+              <Field id="activity-eur" error={errors.exact_eur?.message}
+                label={`${isTrade || isValuation ? "Exact EUR price per unit" : isSnapshot ? "Exact EUR balance" : "Exact EUR equivalent"} (optional)`}
+                hint="Leave blank to use the available market conversion for this date.">
+                <Controller name="exact_eur" control={control} render={({ field: { onChange, value, ...field } }) =>
+                  <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} />
+                } />
+              </Field>
+            )}
+
+            {isTrade && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id="activity-broker" label="Broker / counterparty" error={errors.broker?.message}>
+                  <TextInput {...register("broker")} />
+                </Field>
+                <Field id="activity-fees" label={`Fees (${asset.currency})`} error={errors.fees?.message}>
+                  <Controller name="fees" control={control} render={({ field: { onChange, value, ...field } }) =>
+                    <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} placeholder="0" />
+                  } />
+                </Field>
               </div>
+            )}
 
-              {isTrade && (
+            {isInterest && (
+              <>
+                <Field id="activity-broker" label="Payer / broker (optional)">
+                  <TextInput {...register("broker")} />
+                </Field>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="activity-units">Units ({asset.unit_label})</Label>
-                    <Input id="activity-units" type="number" min="0" step="any" {...register("units")} aria-invalid={!!errors.units} />
-                    <FormMessage message={errors.units?.message} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="activity-price">Price per unit ({asset.currency})</Label>
-                    <Input id="activity-price" type="number" min="0" step="any" {...register("price")} aria-invalid={!!errors.price} />
-                    <FormMessage message={errors.price?.message} />
-                  </div>
+                  <Field id="withholding-tax" label="Withholding tax" error={errors.withholding_tax?.message}>
+                    <Controller name="withholding_tax" control={control} render={({ field: { onChange, value, ...field } }) =>
+                      <DecimalInput {...field} value={value ?? ""} onValueChange={onChange} placeholder="0" />
+                    } />
+                  </Field>
+                  <Field id="withholding-currency" label="Tax currency" error={errors.withholding_tax_currency?.message}>
+                    <Controller name="withholding_tax_currency" control={control} render={({ field }) =>
+                      <CurrencySelect value={field.value ?? asset.currency} onChange={field.onChange} />
+                    } />
+                  </Field>
                 </div>
-              )}
+              </>
+            )}
 
-              {isValuation && (
-                <div className="space-y-2">
-                  <Label htmlFor="activity-price">Current price per {asset.unit_label} ({asset.currency})</Label>
-                  <Input id="activity-price" type="number" min="0" step="any" {...register("price")} aria-invalid={!!errors.price} />
-                  <FormMessage message={errors.price?.message} />
-                </div>
-              )}
-
-              {(isTransaction || isInterest) && (
-                <div className="space-y-2">
-                    <Label htmlFor="activity-amount">{isInterest && asset.asset_class === AssetClass.CashAccount ? "Net amount credited" : "Amount"} ({asset.currency})</Label>
-                  <Input id="activity-amount" type="number" min="0" step="any" {...register("amount")} aria-invalid={!!errors.amount} />
-                  <FormMessage message={errors.amount?.message} />
-                </div>
-              )}
-
-              {isSnapshot && (
-                <div className="space-y-2">
-                  <Label htmlFor="activity-balance">Absolute balance ({asset.currency})</Label>
-                  <Input id="activity-balance" type="number" min="0" step="any" {...register("balance")} aria-invalid={!!errors.balance} />
-                  <FormMessage message={errors.balance?.message} />
-                </div>
-              )}
-
-              {asset.currency !== "EUR" && (
-                <div className="space-y-2">
-                  <Label htmlFor="activity-eur">
-                    {isTrade || isValuation ? "Exact EUR price per unit" : isSnapshot ? "Exact EUR balance" : "Exact EUR equivalent"} (optional)
-                  </Label>
-                  <Input id="activity-eur" type="number" min="0" step="any" {...register("exact_eur")} aria-invalid={!!errors.exact_eur} />
-                  <FormMessage message={errors.exact_eur?.message} />
-                  <p className="text-muted-foreground text-xs">Leave blank to use the available market conversion for this date.</p>
-                </div>
-              )}
-
-              {isTrade && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="activity-broker">Broker / counterparty</Label>
-                    <Input id="activity-broker" {...register("broker")} aria-invalid={!!errors.broker} />
-                    <FormMessage message={errors.broker?.message} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="activity-fees">Fees ({asset.currency})</Label>
-                    <Input id="activity-fees" type="number" min="0" step="any" placeholder="0" {...register("fees")} aria-invalid={!!errors.fees} />
-                    <FormMessage message={errors.fees?.message} />
-                  </div>
-                </div>
-              )}
-
-              {isInterest && (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="activity-broker">Payer / broker (optional)</Label>
-                    <Input id="activity-broker" {...register("broker")} />
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="withholding-tax">Withholding tax</Label>
-                      <Input id="withholding-tax" type="number" min="0" step="any" placeholder="0" {...register("withholding_tax")} aria-invalid={!!errors.withholding_tax} />
-                      <FormMessage message={errors.withholding_tax?.message} />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="withholding-currency">Tax currency</Label>
-                      <Controller
-                        name="withholding_tax_currency"
-                        control={control}
-                        render={({ field }) => (
-                          <CurrencySelect
-                            id="withholding-currency"
-                            value={field.value}
-                            onChange={field.onChange}
-                            invalid={!!errors.withholding_tax_currency}
-                          />
-                        )}
-                      />
-                      <FormMessage message={errors.withholding_tax_currency?.message} />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {(isTrade || isTransaction || isSnapshot) && (
-                <div className="space-y-2">
-                  <Label htmlFor="activity-note">Note (optional)</Label>
-                  <Input id="activity-note" placeholder="Add context" {...register("note")} />
-                </div>
-              )}
-            </>
-          )}
-
-          <DialogFooter className="pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={isSubmitting || (isLink && (interestLoading || matchingInterest.length === 0))}
-            >
-              {isSubmitting && <CircleNotchIcon className="animate-spin" />}
-              {isLink ? "Link interest" : edit ? "Save changes" : "Record activity"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            {(isTrade || isTransaction || isSnapshot) && (
+              <Field id="activity-note" label="Note (optional)">
+                <TextInput placeholder="Add context" {...register("note")} />
+              </Field>
+            )}
+          </>
+        )}
+      </form>
+    </Overlay>
   )
 }
 
@@ -1069,9 +899,9 @@ const getHistoryItems = (detail: AssetDetailRecord): HistoryItem[] => {
           record.currency !== "EUR" ? `${formatCurrency(Number(record.amount_eur))} EUR equivalent` : undefined,
           record.broker,
           record.principal,
-          record.withholding_tax && Number(record.withholding_tax) > 0
+          record.withholding_tax != null
             ? `WHT ${formatCurrency(Number(record.withholding_tax), record.withholding_tax_currency || record.currency)}`
-            : undefined,
+            : "WHT unreported",
         ].filter(Boolean).join(" · "),
         taxTreatment: record.tax_treatment,
         removeEndpoint: `${BASE_URL}/assets/${detail.asset.id}/interest/${record.id}`,
@@ -1112,6 +942,7 @@ interface HistoryDialogProps {
 }
 
 const HistoryDialog = ({ asset, open, onOpenChange, onMutated, onEdit, readOnly }: HistoryDialogProps) => {
+  const [removingItem, setRemovingItem] = useState<HistoryItem>()
   const [removing, setRemoving] = useState<string>()
   const [serverError, setServerError] = useState<string>()
   const { data, error, isLoading } = useSWR<AssetDetailRecord>(
@@ -1120,18 +951,18 @@ const HistoryDialog = ({ asset, open, onOpenChange, onMutated, onEdit, readOnly 
   )
   const items = data ? getHistoryItems(data) : []
 
-  const remove = async (item: HistoryItem) => {
-    if (!asset) return
-    if (!window.confirm(`${item.removeLabel} this ${item.title.toLowerCase()} entry?`)) return
-    setRemoving(item.id)
+  const remove = async () => {
+    if (!asset || !removingItem || removing) return
+    setRemoving(removingItem.id)
     setServerError(undefined)
     try {
       await sendMutateRequest(
-        item.removeEndpoint,
+        removingItem.removeEndpoint,
         undefined,
         { method: "DELETE" },
       )
       await onMutated()
+      setRemovingItem(undefined)
     } catch (removeError) {
       setServerError(getErrorMessage(removeError))
     } finally {
@@ -1140,138 +971,104 @@ const HistoryDialog = ({ asset, open, onOpenChange, onMutated, onEdit, readOnly 
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Activity history</DialogTitle>
-          <DialogDescription className="break-words">{asset?.name}</DialogDescription>
-        </DialogHeader>
-
-        {serverError && (
-          <div role="alert" className="bg-destructive/10 text-destructive-foreground rounded-lg border border-destructive/20 p-3 text-sm">
-            {serverError}
-          </div>
-        )}
-
-        {isLoading ? (
-          <div role="status" aria-label="Loading activity history" className="space-y-3">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <Skeleton key={index} className="h-16 w-full" />
-            ))}
-          </div>
-        ) : error ? (
-          <div role="alert" className="bg-destructive/10 text-destructive-foreground rounded-lg border border-destructive/20 p-3 text-sm">
-            {getErrorMessage(error)}
-          </div>
-        ) : items.length === 0 ? (
-          <div className="space-y-1 rounded-lg border p-4">
-            <p className="text-sm font-medium">No activity yet</p>
-            <p className="text-muted-foreground text-sm">Recorded transactions and valuations will appear here.</p>
-          </div>
-        ) : (
-          <div className="divide-y rounded-xl border">
-            {items.map((item) => (
-              <div key={`${item.title}-${item.id}`} className="flex flex-col items-start gap-3 p-4 sm:flex-row sm:justify-between">
+    <Overlay open={open} onOpenChange={onOpenChange} title="Activity history" description={asset?.name ?? ""}>
+      {serverError && !removingItem && <InlineAlert title={serverError} tone="danger" live="assertive" />}
+      {isLoading ? (
+        <div role="status" aria-label="Loading activity history" className="space-y-3">
+          {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-16 w-full" />)}
+        </div>
+      ) : error ? (
+        <InlineAlert title={getErrorMessage(error)} tone="danger" live="assertive" />
+      ) : items.length === 0 ? (
+        <EmptyState title="No activity yet">Recorded transactions and valuations will appear here.</EmptyState>
+      ) : (
+        <ul className="space-y-3">
+          {items.map((item) => (
+            <li key={`${item.title}-${item.id}`}><Card className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium">{item.title}</p>
                     {item.taxTreatment === TaxTreatment.Excluded && (
-                      <Badge variant="outline">Tax excluded</Badge>
+                      <StatusBadge>Tax excluded</StatusBadge>
                     )}
                   </div>
-                  <p className="break-words text-sm font-semibold tabular-nums">{item.amount}</p>
+                  <p className="break-words text-sm font-semibold"><Amount value={item.amount} /></p>
                   <p className="text-muted-foreground text-xs">{formatDate(item.date)}</p>
                   {item.detail && <p className="text-muted-foreground break-words text-sm">{item.detail}</p>}
                 </div>
                 {!readOnly && (
                   <div className="flex shrink-0 items-center gap-1">
                     {item.edit && onEdit && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={!!removing}
-                        onClick={() => onEdit(item)}
-                      >
-                        Edit
-                      </Button>
+                      <Button variant="plain" tone="secondary" disabled={!!removing} onClick={() => onEdit(item)}>Edit</Button>
                     )}
                     <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className={item.removeLabel === "Delete" ? "text-destructive-foreground hover:text-destructive-foreground" : undefined}
+                      variant="plain"
+                      tone={item.removeLabel === "Delete" ? "destructive" : "secondary"}
                       disabled={!!removing}
-                      onClick={() => remove(item)}
+                      onClick={() => {
+                        setServerError(undefined)
+                        setRemovingItem(item)
+                      }}
                     >
-                      {removing === item.id ? <CircleNotchIcon className="animate-spin" /> : item.removeLabel}
+                      {item.removeLabel}
                     </Button>
                   </div>
                 )}
-              </div>
+              </Card></li>
             ))}
-          </div>
+          </ul>
         )}
-      </DialogContent>
-    </Dialog>
+        {removingItem && <Confirmation
+          open={open}
+          onOpenChange={next => { if (!next) setRemovingItem(undefined) }}
+          title={`${removingItem.removeLabel} this ${removingItem.title.toLowerCase()} entry?`}
+          description={removingItem.removeLabel === "Delete" ? "This removes the activity from the holding." : "This keeps the original event and removes its assignment to the holding."}
+          actionLabel={removingItem.removeLabel}
+          destructive={removingItem.removeLabel === "Delete"}
+          busy={!!removing}
+          onConfirm={remove}
+        >
+          {serverError && <InlineAlert title={serverError} tone="danger" live="assertive" />}
+        </Confirmation>}
+    </Overlay>
   )
 }
 
 const CashSummary = ({ data, isLoading }: { data?: WeightedCashInterestSummary; isLoading: boolean }) => {
   if (isLoading) {
     return (
-      <Card className="mb-6" role="status" aria-label="Loading cash interest summary">
-        <CardHeader>
-          <Skeleton className="h-4 w-28" />
-          <Skeleton className="h-4 w-3/4" />
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, index) => (
+      <Card className="mb-6 space-y-3" role="status" aria-label="Loading cash interest summary">
+        <Skeleton className="h-4 w-28" />
+        <Skeleton className="h-4 w-3/4" />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          {Array.from({ length: 3 }, (_, index) => (
             <div key={index} className={cn("space-y-2", index === 0 && "col-span-2 sm:col-span-1")}>
               <Skeleton className="h-4 w-3/4" />
               <Skeleton className="h-8 w-3/4" />
             </div>
           ))}
-        </CardContent>
+        </div>
       </Card>
     )
   }
   if (!data || data.accounts.length === 0) return null
 
   return (
-    <Card className="mb-6">
-      <CardHeader>
-        <CardTitle>Cash interest</CardTitle>
-        <CardDescription>Current annual rates, not accrued income. Record interest when it is credited.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <div className="col-span-2 min-w-0 sm:col-span-1">
-            <dt className="text-muted-foreground text-sm">Eligible balance (EUR)</dt>
-            <dd className="mt-1 break-words text-2xl font-bold tabular-nums">{formatCurrency(Number(data.eligible_balance_eur))}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-muted-foreground text-sm">Weighted annual rate</dt>
-            <dd className="mt-1 break-words text-2xl font-bold tabular-nums">
-              {data.average_interest_rate_percent == null
-                ? <span className="text-muted-foreground text-sm font-normal">Not available</span>
-                : `${formatNumber(data.average_interest_rate_percent)}%`}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground text-sm">Cash accounts</dt>
-            <dd className="mt-1 text-2xl font-bold tabular-nums">{data.accounts.length}</dd>
-          </div>
-        </dl>
-        {data.unconverted_count > 0 && (
-          <div className="text-muted-foreground flex items-start gap-2 rounded-lg border p-3 text-sm">
-            <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <p>
-              {data.unconverted_count} {data.unconverted_count === 1 ? "account is" : "accounts are"} excluded from the weighted rate because EUR conversion is unavailable.
-            </p>
-          </div>
-        )}
-      </CardContent>
+    <Card className="mb-6 space-y-4">
+      <div>
+        <Heading>Cash interest</Heading>
+        <p className="text-muted-foreground text-sm">Current annual rates, not accrued income. Record interest when it is credited.</p>
+      </div>
+      <MetadataList rows={[
+        { id: "eligible", term: "Eligible balance (EUR)", value: <Amount value={formatCurrency(Number(data.eligible_balance_eur))} /> },
+        { id: "rate", term: "Weighted annual rate", value: data.average_interest_rate_percent == null
+          ? "Not available"
+          : <Amount value={`${formatNumber(data.average_interest_rate_percent)}%`} /> },
+        { id: "accounts", term: "Cash accounts", value: data.accounts.length },
+      ]} />
+      {data.unconverted_count > 0 && <InlineAlert tone="warning" title="Some balances could not be converted">
+        {data.unconverted_count} {data.unconverted_count === 1 ? "account is" : "accounts are"} excluded from the weighted rate because EUR conversion is unavailable.
+      </InlineAlert>}
     </Card>
   )
 }
@@ -1290,72 +1087,48 @@ const AssetCard = ({ asset, holding, cashSummary, onEdit, onActivity, onHistory,
   const details = classDetails[asset.asset_class]
   const AssetIcon = details.icon
   const cashAccount = cashSummary?.accounts.find((account) => account.asset_id === asset.id)
-  const isUnavailable = !holding
-  const isUnpriced = !!holding && holding.current_value_eur == null
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-start gap-2">
-          <AssetIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-          <CardTitle className="min-w-0 break-words text-lg leading-snug">{asset.name}</CardTitle>
+    <Card className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <Heading level={3} className="flex items-start gap-2 break-words">
+            <AssetIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+            {asset.name}
+          </Heading>
+          <p className="text-muted-foreground text-sm">{details.label} · {asset.currency}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <CardDescription>{details.label} · {asset.currency}</CardDescription>
-          {asset.tax_treatment === TaxTreatment.Excluded && (
-            <Badge variant="outline">Tax excluded</Badge>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="text-muted-foreground text-sm">Quantity / balance</dt>
-            <dd className="mt-1 break-words text-xl font-semibold tabular-nums">
-              {isUnavailable ? <span className="text-muted-foreground text-sm font-normal">Unavailable</span> : `${formatNumber(holding.units_or_balance)} ${asset.unit_label}`}
-            </dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-muted-foreground text-sm">Current value (EUR)</dt>
-            <dd className="mt-1 break-words text-xl font-semibold tabular-nums">
-              {isUnavailable ? (
-                <span className="text-muted-foreground text-sm font-normal">Unavailable</span>
-              ) : isUnpriced ? (
-                <Badge variant="outline"><WarningIcon aria-hidden="true" /> Unpriced</Badge>
-              ) : (
-                formatCurrency(Number(holding.current_value_eur))
-              )}
-            </dd>
-          </div>
-        </dl>
-        {(holding?.valuation_date || cashAccount) && (
-          <div className="text-muted-foreground flex flex-wrap items-start justify-between gap-2 text-xs">
-            {holding?.valuation_date && (
-              <p>{asset.asset_class === AssetClass.CashAccount ? "Last snapshot" : "Valued"} {formatDate(new Date(holding.valuation_date))}</p>
-            )}
-            {cashAccount && (
-              <div className="space-y-1">
-                <p className="font-medium text-foreground">{formatNumber(cashAccount.current_interest_rate_percent)}% gross annual rate</p>
-                <p>Rate updated {cashAccount.interest_rate_updated_at ? formatDateTime(new Date(cashAccount.interest_rate_updated_at)) : "not yet"}</p>
-              </div>
-            )}
-          </div>
-        )}
-      </CardContent>
-      <CardFooter className="flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={onActivity} aria-label={`Add activity for ${asset.name}`}>
-          <PlusIcon aria-hidden="true" /> Add activity
+        {asset.tax_treatment === TaxTreatment.Excluded && <StatusBadge>Tax excluded</StatusBadge>}
+      </div>
+      <MetadataList rows={[
+        { id: "quantity", term: "Quantity / balance", value: holding
+          ? <Amount value={`${formatNumber(holding.units_or_balance)} ${asset.unit_label}`} />
+          : "Unavailable" },
+        { id: "value", term: "Current value (EUR)", value: !holding
+          ? "Unavailable"
+          : holding.current_value_eur == null
+            ? <StatusBadge tone="warning" icon={<WarningIcon />}>Unpriced</StatusBadge>
+            : <Amount value={formatCurrency(Number(holding.current_value_eur))} /> },
+        ...(holding?.valuation_date ? [{
+          id: "valuation-date",
+          term: asset.asset_class === AssetClass.CashAccount ? "Last snapshot" : "Valued",
+          value: formatDate(new Date(holding.valuation_date)),
+        }] : []),
+        ...(cashAccount ? [
+          { id: "rate", term: "Gross annual rate", value: <Amount value={`${formatNumber(cashAccount.current_interest_rate_percent)}%`} /> },
+          { id: "rate-updated", term: "Rate updated", value: cashAccount.interest_rate_updated_at ? formatDateTime(new Date(cashAccount.interest_rate_updated_at)) : "Not yet" },
+        ] : []),
+      ]} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" tone="secondary" onClick={onActivity} aria-label={`Add activity for ${asset.name}`} startIcon={<PlusIcon />}>
+          Add activity
         </Button>
-        <Button type="button" variant="outline" onClick={onHistory} aria-label={`History for ${asset.name}`}>
-          <ClockCounterClockwiseIcon aria-hidden="true" /> History
+        <Button variant="outline" tone="secondary" onClick={onHistory} aria-label={`History for ${asset.name}`} startIcon={<ClockCounterClockwiseIcon />}>
+          History
         </Button>
-        <Button type="button" variant="ghost" onClick={onEdit} aria-label={`Edit ${asset.name}`}>
-          <PencilIcon aria-hidden="true" /> Edit
-        </Button>
-        <Button type="button" variant="ghost" onClick={onArchive} aria-label={`Archive ${asset.name}`}>
-          <ArchiveIcon aria-hidden="true" /> Archive
-        </Button>
-      </CardFooter>
+        <IconButton onClick={onEdit} label={`Edit ${asset.name}`} icon={<PencilIcon />} />
+        <IconButton onClick={onArchive} label={`Archive ${asset.name}`} icon={<ArchiveIcon />} />
+      </div>
     </Card>
   )
 }
@@ -1439,38 +1212,37 @@ const Assets = () => {
     <div>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Manual holdings</h1>
+          <Heading>Manual holdings</Heading>
           <p className="text-muted-foreground mt-1 max-w-lg text-sm">
             Custom assets maintained directly in Doughbox, without an ISIN. Record activity and valuations manually; no automatic price feeds.
           </p>
         </div>
         <Button
-          type="button"
+          startIcon={<PlusIcon />}
           className="shrink-0 self-start"
           onClick={() => {
             setEditingAsset(undefined)
             setAssetFormOpen(true)
           }}
         >
-          <PlusIcon aria-hidden="true" /> Add holding
+          Add holding
         </Button>
       </div>
 
       <CashSummary data={cashRequest.data} isLoading={cashRequest.isLoading} />
 
       {pageError && (
-        <div role="alert" className="bg-destructive/10 text-destructive-foreground mb-6 rounded-xl border border-destructive/20 p-4 text-sm">
-          <p className="font-medium">{assetsRequest.data ? "Some manual holding data could not be loaded" : "Manual holdings could not be loaded"}</p>
-          <p className="mt-1">{getErrorMessage(pageError)}</p>
-          <Button type="button" variant="outline" className="mt-3" onClick={() => revalidateAssets()}>
-            Try again
-          </Button>
+        <div className="mb-6">
+          <InlineAlert tone="danger" live="assertive" title={assetsRequest.data ? "Some manual holding data could not be loaded" : "Manual holdings could not be loaded"}>
+            <p>{getErrorMessage(pageError)}</p>
+            <Button variant="outline" tone="secondary" className="mt-3" onClick={() => revalidateAssets()}>Try again</Button>
+          </InlineAlert>
         </div>
       )}
 
       <div className="mb-3 flex items-end justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Your holdings</h2>
+          <Heading>Your holdings</Heading>
           <p className="text-muted-foreground text-xs">Native balances and their current EUR value</p>
         </div>
         {!loading && assetsRequest.data && <p className="text-muted-foreground shrink-0 text-xs">{activeAssets.length} active</p>}
@@ -1479,28 +1251,22 @@ const Assets = () => {
       {loading ? (
         <div role="status" aria-label="Loading manual holdings" className="space-y-6">
           {Array.from({ length: 3 }).map((_, index) => (
-            <Card key={index}>
-              <CardHeader>
-                <Skeleton className="h-5 w-3/4" />
-                <Skeleton className="h-4 w-1/3" />
-              </CardHeader>
-              <CardContent className="grid gap-4 sm:grid-cols-2">
+            <Card key={index} className="space-y-3">
+              <Skeleton className="h-5 w-3/4" />
+              <Skeleton className="h-4 w-1/3" />
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Skeleton className="h-12 w-3/4" />
                 <Skeleton className="h-12 w-3/4" />
-              </CardContent>
-              <CardFooter className="flex-wrap gap-2">
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <Skeleton className="h-9 w-32" />
                 <Skeleton className="h-9 w-24" />
-              </CardFooter>
+              </div>
             </Card>
           ))}
         </div>
       ) : assetsRequest.error && !assetsRequest.data ? null : activeAssets.length === 0 ? (
-        <Card>
-          <CardContent className="space-y-3 p-6">
-            <p>No manual holdings yet. Add a holding, then record its opening position, transactions, or valuation.</p>
-          </CardContent>
-        </Card>
+        <EmptyState title="No manual holdings yet">Add a holding, then record its opening position, transactions, or valuation.</EmptyState>
       ) : (
         <div className="space-y-6">
           {activeAssets.map((asset) => (
@@ -1528,30 +1294,27 @@ const Assets = () => {
       )}
 
       {archivedAssets.length > 0 && (
-        <Card className="mt-6">
-          <CardHeader>
-            <CardTitle>Archived holdings</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {restoreError && <p role="alert" className="text-destructive-foreground text-sm">{restoreError}</p>}
+        <Card className="mt-6 space-y-4">
+          <Heading>Archived holdings</Heading>
+          {restoreError && <InlineAlert title={restoreError} tone="danger" live="assertive" />}
+          <ul className="space-y-4">
             {archivedAssets.map((asset) => (
-              <div key={asset.id} className="flex flex-col items-start gap-3 border-t pt-4 first:border-t-0 first:pt-0 sm:flex-row sm:justify-between">
+              <li key={asset.id} className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium">{asset.name}</p>
                   <p className="text-muted-foreground text-xs">{classDetails[asset.asset_class].label}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Button type="button" variant="outline" onClick={() => setHistoryAsset(asset)} aria-label={`History for ${asset.name}`}>
+                  <Button variant="outline" tone="secondary" onClick={() => setHistoryAsset(asset)} aria-label={`History for ${asset.name}`}>
                     History
                   </Button>
-                  <Button type="button" variant="outline" disabled={!!restoringAsset} onClick={() => restore(asset)} aria-label={`Restore ${asset.name}`}>
-                    {restoringAsset === asset.id && <CircleNotchIcon className="animate-spin" />}
+                  <Button variant="outline" tone="secondary" busy={restoringAsset === asset.id} busyLabel="Restoring…" disabled={!!restoringAsset} onClick={() => restore(asset)} aria-label={`Restore ${asset.name}`}>
                     Restore
                   </Button>
                 </div>
-              </div>
+              </li>
             ))}
-          </CardContent>
+          </ul>
         </Card>
       )}
       <Disclaimer />
@@ -1591,30 +1354,18 @@ const Assets = () => {
         }}
       />
 
-      <Dialog open={!!archiveAsset} onOpenChange={(open) => !open && setArchiveAsset(undefined)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="break-words leading-snug">Archive {archiveAsset?.name}?</DialogTitle>
-            <DialogDescription>
-              The current balance must be zero. After archive it leaves active views; recorded history stays and can be reviewed from the archived list.
-            </DialogDescription>
-          </DialogHeader>
-          {archiveError && (
-            <div role="alert" className="bg-destructive/10 text-destructive-foreground rounded-lg border border-destructive/20 p-3 text-sm">
-              {archiveError}
-            </div>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setArchiveAsset(undefined)}>
-              Cancel
-            </Button>
-            <Button type="button" variant="destructive" disabled={isArchiving} onClick={archive}>
-              {isArchiving ? <CircleNotchIcon className="animate-spin" /> : <ArchiveIcon aria-hidden="true" />}
-              Archive holding
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <Confirmation
+        open={!!archiveAsset}
+        onOpenChange={open => { if (!open) setArchiveAsset(undefined) }}
+        title={`Archive ${archiveAsset?.name ?? "holding"}?`}
+        description="The current balance must be zero. After archive it leaves active views; recorded history stays and can be reviewed from the archived list."
+        actionLabel="Archive holding"
+        destructive
+        busy={isArchiving}
+        onConfirm={archive}
+      >
+        {archiveError && <InlineAlert title={archiveError} tone="danger" live="assertive" />}
+      </Confirmation>
     </div>
   )
 }

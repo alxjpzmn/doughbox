@@ -1,15 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import useSwr, { useSWRConfig } from 'swr';
-import { ArrowClockwiseIcon, CheckCircleIcon, CircleDashedIcon, SpinnerGapIcon, XCircleIcon } from '@phosphor-icons/react';
+import { Button, Card, Field, Heading, InlineAlert, JobStatus, MetadataList, RelativeDate, Select, Skeleton, Switch, type JobSnapshot } from '@doughbox/design-system';
 import { BASE_URL, fetcher, sendMutateRequest } from '@/lib/http';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Label } from '@/components/ui/label';
 
 interface CalculationStatus {
   source: string;
@@ -36,6 +29,7 @@ const scheduleFrequencies: Record<ScheduleFrequency, string> = {
   weekly: 'Weekly',
   monthly: 'Monthly',
 };
+const frequencyOptions = Object.entries(scheduleFrequencies).map(([value, label]) => ({ value, label }));
 
 const timestamp = (value: string | null) => {
   if (!value) return 'Never';
@@ -45,24 +39,19 @@ const timestamp = (value: string | null) => {
   const relative = Math.abs(difference) < 60_000
     ? difference > 0 ? 'In under a minute' : 'Just now'
     : formatDistanceToNowStrict(date, { addSuffix: true });
-  return <time dateTime={value} title={exact} aria-label={`${relative} (${exact})`}>{relative}</time>;
+  return <RelativeDate dateTime={value} absoluteLabel={exact}>{relative}</RelativeDate>;
 };
 const completionIdentity = (status: CalculationStatus) =>
   status.finished_at && (status.status === 'succeeded' || status.status === 'failed')
     ? `${status.source}/${status.started_at}/${status.finished_at}/${status.status}` : null;
 
-const calculationState = (status: string) => {
-  switch (status) {
-    case 'running':
-      return { label: 'Calculating', Icon: SpinnerGapIcon, color: 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100' };
-    case 'succeeded':
-      return { label: 'Calculation succeeded', Icon: CheckCircleIcon, color: 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900 dark:text-green-100' };
-    case 'failed':
-      return { label: 'Calculation failed', Icon: XCircleIcon, color: 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100' };
-    default:
-      return { label: 'Not run', Icon: CircleDashedIcon, color: 'bg-muted text-muted-foreground' };
-  }
-};
+const operationTime = (dateTime: string | null) => dateTime ? { dateTime, label: new Date(dateTime).toLocaleString() } : null;
+
+function calculationJob(status: CalculationStatus, actionLabel: string): JobSnapshot {
+  const times = { lastRun: operationTime(status.started_at), lastSuccess: operationTime(status.last_success_at) };
+  if (status.status === 'failed') return { ...times, state: 'failed', error: status.last_error ?? `Try ${actionLabel} again.` };
+  return { ...times, state: status.status === 'never_run' ? 'idle' : status.status };
+}
 
 const CalculationScheduler = ({ source, status, stale, onSave }: {
   source: CalculationSource;
@@ -107,7 +96,7 @@ const CalculationScheduler = ({ source, status, stale, onSave }: {
             : timestamp(status.next_refresh_at)}
         </p>}
       </div>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => {
+      <Button variant="outline" tone="secondary" size="sm" disabled={disabled} onClick={() => {
         if (!status) return;
         setDraft({ enabled: status.schedule_enabled, frequency: status.schedule_frequency });
         setFailure(null);
@@ -118,28 +107,21 @@ const CalculationScheduler = ({ source, status, stale, onSave }: {
   return (
     <form aria-label={`${name} scheduler settings`} className="space-y-4 rounded-lg border p-3"
       onSubmit={event => { event.preventDefault(); void save(); }}>
-      <div className="flex items-center gap-3">
-        <Switch id={`${source}-calculation-schedule-enabled`} checked={draft.enabled} disabled={disabled}
-          onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
-        <Label htmlFor={`${source}-calculation-schedule-enabled`}>Automatic refresh</Label>
-      </div>
-      <div className="max-w-56 space-y-2">
-        <Label htmlFor={`${source}-calculation-schedule-frequency`}>Frequency</Label>
-        <Select value={draft.frequency} disabled={disabled} onValueChange={frequency => {
-          if (frequency === 'daily' || frequency === 'weekly' || frequency === 'monthly') setDraft({ ...draft, frequency });
-        }}>
-          <SelectTrigger id={`${source}-calculation-schedule-frequency`}><SelectValue>{scheduleFrequencies[draft.frequency]}</SelectValue></SelectTrigger>
-          <SelectContent>
-            {Object.entries(scheduleFrequencies).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-          </SelectContent>
-        </Select>
+      <Switch label="Automatic refresh" checked={draft.enabled} disabled={disabled}
+        onChange={event => setDraft({ ...draft, enabled: event.currentTarget.checked })} />
+      <div className="max-w-56">
+        <Field label="Frequency">
+          <Select options={frequencyOptions} value={draft.frequency} disabled={disabled} onValueChange={frequency => {
+            if (frequency === 'daily' || frequency === 'weekly' || frequency === 'monthly') setDraft({ ...draft, frequency });
+          }} />
+        </Field>
       </div>
       {source === 'taxation' && <p className="text-xs text-muted-foreground">Scheduled runs refresh all history. Selected date ranges remain manual.</p>}
       <p className="text-xs text-muted-foreground">Enabling or changing a schedule makes it due within a minute. Monthly uses calendar months in UTC. Pausing does not cancel a running calculation.</p>
-      {failure && <p role="alert" className="break-words text-xs text-red-700 dark:text-red-300">Could not save schedule: {failure}</p>}
+      {failure && <InlineAlert title="Could not save schedule" tone="danger" live="assertive">{failure}</InlineAlert>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={disabled}>{saving ? 'Saving schedule…' : 'Save schedule'}</Button>
-        <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => {
+        <Button type="submit" size="sm" busy={saving} busyLabel="Saving schedule…" disabled={disabled}>Save schedule</Button>
+        <Button variant="outline" tone="secondary" size="sm" disabled={saving} onClick={() => {
           setDraft(null);
           setFailure(null);
         }}>Cancel</Button>
@@ -166,10 +148,11 @@ export const CalculationRefresh = ({ source, fromDate, untilDate }: {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const run = status ? JSON.stringify([status.status, status.started_at, status.finished_at, status.last_error]) : '';
   const running = status?.status === 'running';
-  const { label, Icon, color } = calculationState(pending ? 'running' : status?.status ?? 'never_run');
   const buttonLabel = source === 'performance' ? 'Refresh performance' : 'Recalculate taxation';
   const rangeDiffers = source === 'taxation' && status && status.status !== 'never_run'
     && ((status.from_date ?? undefined) !== fromDate || (status.until_date ?? undefined) !== untilDate);
+  const matchingFailure = failure?.run === run ? failure.message : null;
+  const readOnlyReason = error ? 'Calculation status could not be refreshed. Last loaded status is shown; controls are paused while automatic updates reconnect.' : undefined;
 
   useEffect(() => {
     const timer = window.setInterval(() => refreshRelativeDates(value => value + 1), 60_000);
@@ -229,65 +212,35 @@ export const CalculationRefresh = ({ source, fromDate, untilDate }: {
   };
 
   return (
-    <Card className="mb-6" aria-label={`${source === 'performance' ? 'Performance' : 'Taxation'} calculation`}>
-      <CardHeader>
-        <CardTitle>{source === 'performance' ? 'Saved performance' : 'Saved taxation'}</CardTitle>
-        <CardDescription>
+    <Card className="mb-6 space-y-4" aria-label={`${source === 'performance' ? 'Performance' : 'Taxation'} calculation`}>
+      <header className="space-y-2">
+        <Heading level={2}>{source === 'performance' ? 'Saved performance' : 'Saved taxation'}</Heading>
+        <p className="text-muted-foreground">
           {source === 'performance'
             ? 'Update saved returns and portfolio history, including recorded income.'
             : 'Save a fresh tax report for the selected date range.'}
           {' '}Run manually or enable a schedule; navigation only reads saved results.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {isLoading && !status && <div role="status" aria-label="Loading calculation status"><Skeleton className="h-6 w-48" /></div>}
-        {status && <>
-          <span role="status" className="block" aria-label={`${source}: ${pending ? 'Starting calculation' : label}`}>
-            <Badge variant="outline" className={color}>
-              <Icon aria-hidden="true" className={running || pending ? 'motion-safe:animate-spin' : undefined} />
-              {pending ? 'Starting calculation…' : label}
-            </Badge>
-          </span>
-          <dl className={`grid grid-cols-2 gap-3 ${source === 'taxation' ? 'sm:grid-cols-3' : ''}`}>
-            <div className="min-w-0 rounded-lg border bg-muted/20 p-3">
-              <dt className="text-xs text-muted-foreground">Last success</dt>
-              <dd className="mt-2 text-sm font-medium">{timestamp(status.last_success_at)}</dd>
-            </div>
-            {(status.started_at || pending) && <div className="min-w-0 rounded-lg border bg-muted/20 p-3">
-              <dt className="text-xs text-muted-foreground">Started</dt>
-              <dd className="mt-2 text-sm font-medium">{pending ? 'Starting…' : timestamp(status.started_at)}</dd>
-              {!running && !pending && status.status !== 'succeeded' && status.finished_at && (
-                <dd className="mt-1 text-xs text-muted-foreground">Finished {timestamp(status.finished_at)}</dd>
-              )}
-            </div>}
-            {source === 'taxation' && <div className="col-span-2 min-w-0 rounded-lg border bg-muted/20 p-3 sm:col-span-1">
-              <dt className="text-xs text-muted-foreground">Range</dt>
-              <dd className="mt-2 break-words text-sm font-medium" title="Selected inclusive UTC date range">
-                {!fromDate && !untilDate ? 'All history' : `${fromDate ?? 'Beginning'} → ${untilDate ?? 'Latest'}`}
-              </dd>
-              {rangeDiffers && <dd className="mt-1 break-words text-xs text-muted-foreground">
-                {running ? 'Running' : 'Last run'}: {!status.from_date && !status.until_date
-                  ? 'All history' : `${status.from_date ?? 'Beginning'} → ${status.until_date ?? 'Latest'}`}
-              </dd>}
-            </div>}
-          </dl>
-          {status.status === 'failed' && !pending && <details className="text-xs">
-            <summary className="cursor-pointer font-medium text-red-700 dark:text-red-300">Last recorded error</summary>
-            <p className="mt-2 break-words text-muted-foreground">{status.last_error ?? `The latest calculation failed. Try ${buttonLabel} again.`}</p>
-          </details>}
-        </>}
-        {error && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">
-          {status ? 'Calculation status could not be refreshed. Last loaded status is shown; the button is paused while automatic updates reconnect.' : 'Calculation status could not be loaded. The button will become available when automatic status updates reconnect.'}
-        </p>}
-        {failure?.run === run && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{failure.message}</p>}
-        {refreshError && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{refreshError}</p>}
-        <Button type="button" variant="outline" size="sm" disabled={!status || pending || running || !!error} onClick={() => void startCalculation()}>
-          <ArrowClockwiseIcon aria-hidden="true" />
-          {buttonLabel}
-        </Button>
-        {rangeDiffers && running && <p className="text-xs text-muted-foreground">A different range is running. Recalculate this selection after it finishes.</p>}
-        <CalculationScheduler source={source} status={status} stale={!!error} onSave={saveSchedule} />
-      </CardContent>
+        </p>
+      </header>
+      {isLoading && !status && <div role="status" aria-label="Loading calculation status"><Skeleton className="h-6 w-48" /></div>}
+      {error && !status && <InlineAlert title="Calculation status unavailable" tone="warning" live="assertive">
+        Controls will become available when automatic status updates reconnect.
+      </InlineAlert>}
+      {status && <JobStatus title="Calculation status" actionLabel={buttonLabel} job={calculationJob(status, buttonLabel)}
+        readOnlyReason={readOnlyReason}
+        request={pending ? { state: 'pending' } : matchingFailure ? { state: 'rejected', message: matchingFailure } : { state: 'idle' }}
+        onRun={() => void startCalculation()} />}
+      {status && (source === 'taxation' || (status.finished_at && !running && !pending && status.status !== 'succeeded')) && <MetadataList rows={[
+        ...(status.finished_at && !running && !pending && status.status !== 'succeeded'
+          ? [{ id: 'finished', term: 'Last run finished', value: timestamp(status.finished_at) }] : []),
+        ...(source === 'taxation' ? [{ id: 'range', term: 'Selected range (inclusive UTC)', value:
+          !fromDate && !untilDate ? 'All history' : `${fromDate ?? 'Beginning'} → ${untilDate ?? 'Latest'}` }] : []),
+        ...(rangeDiffers ? [{ id: 'last-range', term: running ? 'Running range' : 'Last run range', value:
+          !status.from_date && !status.until_date ? 'All history' : `${status.from_date ?? 'Beginning'} → ${status.until_date ?? 'Latest'}` }] : []),
+      ]} />}
+      {refreshError && <InlineAlert title="Could not refresh results" tone="danger" live="assertive">{refreshError}</InlineAlert>}
+      {rangeDiffers && running && <p className="text-xs text-muted-foreground">A different range is running. Recalculate this selection after it finishes.</p>}
+      <CalculationScheduler source={source} status={status} stale={!!error} onSave={saveSchedule} />
     </Card>
   );
 };

@@ -4,10 +4,13 @@ use axum::{extract::State,routing::get,Router,Json,http::StatusCode,response::{R
 use chrono::TimeDelta;
 use std::sync::{Arc,Mutex};
 
+const GENERATION: &str = "fixture-generation";
+const FIRST_REPORT: i64 = 9_007_199_254_740_993;
+const SECOND_PAGE: &str = "/equity/history/transactions?cursor=2";
 struct Env(Vec<(&'static str,Option<std::ffi::OsString>)>);
 impl Drop for Env {fn drop(&mut self){provider::set_test_broker_url(None).unwrap();set_test_download_url(None).unwrap();for(k,v) in self.0.drain(..){match v{Some(v)=>std::env::set_var(k,v),None=>std::env::remove_var(k)}}}}
 #[derive(Default)]
-struct BrokerState {request:Option<Value>,posts:usize,reads:usize,download_origin:String,lost_ack:bool,missing:bool,reject_range:bool,rate_once:bool,forbidden:bool,forbidden_body:Option<String>,reports_forbidden:bool,history_fill:Option<String>,history_transaction:Option<Value>,report_status:Option<&'static str>,csv:Vec<u8>}
+struct BrokerState {request:Option<Value>,posts:usize,reads:usize,download_origin:String,lost_ack:bool,missing:bool,reject_range:bool,rate_once:bool,forbidden:bool,forbidden_body:Option<String>,reports_forbidden:bool,history_fill:Option<String>,history_transaction:Option<Value>,paged_transactions:bool,fail_page_once:bool,transaction_paths:Vec<String>,report_status:Option<&'static str>,csv:Vec<u8>}
 #[derive(Clone,Default)]
 struct Stub(Arc<Mutex<BrokerState>>);
 async fn create(State(stub):State<Stub>,Json(request):Json<Value>)->Response {
@@ -19,7 +22,7 @@ async fn create(State(stub):State<Stub>,Json(request):Json<Value>)->Response {
     if state.reject_range {return StatusCode::BAD_REQUEST.into_response();}
     if state.rate_once {state.rate_once=false;return (StatusCode::TOO_MANY_REQUESTS,[("retry-after","120")]).into_response();}
     if state.lost_ack {state.lost_ack=false;return StatusCode::SERVICE_UNAVAILABLE.into_response();}
-    Json(json!({"reportId":9007199254740993_i64})).into_response()
+    Json(json!({"reportId":FIRST_REPORT + state.posts as i64 - 1})).into_response()
 }
 async fn reports(State(stub):State<Stub>)->Response{
     let mut state=stub.0.lock().unwrap();state.reads+=1;
@@ -28,8 +31,8 @@ async fn reports(State(stub):State<Stub>)->Response{
     }
     if state.missing{return Json(json!([])).into_response();}
     let Some(request)=state.request.as_ref() else{return Json(json!([])).into_response();};
-    let status=state.report_status.unwrap_or(match state.reads {1=>"Queued",2=>"Processing",_=>"Finished"});
-    Json(json!([{"reportId":9007199254740993_i64,"timeFrom":request["timeFrom"],"timeTo":request["timeTo"],"dataIncluded":request["dataIncluded"],"status":status,"downloadLink":format!("{}/report.csv?signed=fixture",state.download_origin)}])).into_response()
+    let status=state.report_status.unwrap_or(match state.reads {2=>"Queued",3=>"Processing",_=>"Finished"});
+    Json(json!([{"reportId":FIRST_REPORT + state.posts as i64 - 1,"timeFrom":request["timeFrom"],"timeTo":request["timeTo"],"dataIncluded":request["dataIncluded"],"status":status,"downloadLink":format!("{}/report.csv?signed=fixture",state.download_origin)}])).into_response()
 }
 async fn download(State(stub):State<Stub>,headers:axum::http::HeaderMap)->Response {
     assert!(!headers.contains_key("authorization"));assert!(!headers.contains_key("cookie"));
@@ -45,9 +48,13 @@ async fn order_history(State(stub):State<Stub>)->Json<Value>{
     Json(json!({"items":[{"fill":{"filledAt":time,"id":42,"price":10,"quantity":2,"type":"TRADE","walletImpact":{"currency":"EUR","fxRate":1,"taxes":[]}},"order":{"id":7,"side":"BUY","ticker":"AAPL_US_EQ","instrument":{"isin":"US0378331005","currency":"EUR","ticker":"AAPL_US_EQ","name":"Apple"}}}],"nextPagePath":null}))
 }
 async fn empty_history()->Json<Value>{Json(json!({"items":[]}))}
-async fn transaction_history(State(stub):State<Stub>)->Json<Value>{
-    let state=stub.0.lock().unwrap();
-    Json(json!({"items":state.history_transaction.iter().collect::<Vec<_>>()}))
+async fn transaction_history(State(stub):State<Stub>,axum::extract::OriginalUri(uri):axum::extract::OriginalUri)->Response{
+    let mut state=stub.0.lock().unwrap();
+    let path=uri.path_and_query().unwrap().as_str().strip_prefix("/api/v0").unwrap();
+    state.transaction_paths.push(path.into());
+    if path==SECOND_PAGE && std::mem::take(&mut state.fail_page_once){return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+    let next=(state.paged_transactions && path!=SECOND_PAGE).then_some(SECOND_PAGE);
+    Json(json!({"items":state.history_transaction.iter().collect::<Vec<_>>(),"nextPagePath":next})).into_response()
 }
 struct Fixture {db:tokio_postgres::Client,schema:String,user:UserId,account:String,stub:Stub,server:tokio::task::JoinHandle<()>,_env:Env}
 impl Fixture {
@@ -80,6 +87,13 @@ impl Fixture {
     }
     async fn ready(&self){self.db.batch_execute("UPDATE t212_sync_run SET next_attempt_at='epoch' WHERE status IN ('queued','running','waiting');UPDATE trading_rate_limit SET next_at='epoch',blocked_until='epoch'").await.unwrap();}
     async fn step(&self){let(_stop,rx)=tokio::sync::watch::channel(false);service::run_test_session(&self.user,&self.account,rx).await.unwrap();}
+    async fn run(&self,full:bool)->anyhow::Result<service::T212SyncRunResponse>{service::request_run(&self.user,&self.account,GENERATION,full).await}
+    async fn schedule(&self,enabled:bool)->anyhow::Result<service::T212SyncStatus>{service::save_schedule(&self.user,&self.account,GENERATION,enabled).await}
+    fn spawn_step(&self)->(tokio::sync::watch::Sender<bool>,tokio::task::JoinHandle<anyhow::Result<()>>){
+        let (stop,rx)=tokio::sync::watch::channel(false);
+        let user=self.user.clone();let account=self.account.clone();
+        (stop,tokio::spawn(async move{service::run_test_session(&user,&account,rx).await}))
+    }
     async fn cleanup(self){self.server.abort();let _=self.server.await;self.db.batch_execute(&format!("SET search_path TO public;DROP SCHEMA {} CASCADE",self.schema)).await.unwrap();}
     async fn five_events(&mut self) {
         let time=(Utc::now()-TimeDelta::days(10)).format("%Y-%m-%d %H:%M:%S").to_string();
@@ -108,15 +122,15 @@ impl Fixture {
 #[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
 async fn trading212_sync_schedule_resume_and_revocation(){
     let f=Fixture::new().await;
-    let enabled=service::save_schedule(&f.user,true).await.unwrap();let deadline=enabled.accounts[0].next_run_at;
-    assert_eq!(service::save_schedule(&f.user,true).await.unwrap().accounts[0].next_run_at,deadline);
+    let enabled=f.schedule(true).await.unwrap();let deadline=enabled.accounts[0].next_run_at;
+    assert_eq!(f.schedule(true).await.unwrap().accounts[0].next_run_at,deadline);
     let runtime=service::T212SyncRuntime::start();
-    tokio::time::timeout(std::time::Duration::from_secs(5),async{loop{if f.stub.0.lock().unwrap().posts==1{break;}tokio::time::sleep(std::time::Duration::from_millis(20)).await;}}).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5),async{loop{if f.db.query_opt("SELECT 1 FROM t212_sync_run WHERE report_id IS NOT NULL",&[]).await.unwrap().is_some(){break;}tokio::time::sleep(std::time::Duration::from_millis(20)).await;}}).await.unwrap();
     runtime.shutdown().await;
     let active=service::status(&f.user).await.unwrap();assert_eq!(active.runs.len(),1);assert_eq!(active.runs[0].report_id.as_deref(),Some("9007199254740993"));
-    let coalesced=service::request_run(&f.user,false).await.unwrap();assert_eq!(coalesced.run.id,active.runs[0].id);
-    assert!(service::request_run(&f.user,true).await.unwrap_err().downcast_ref::<service::T212SyncError>().is_some());
-    let paused=service::save_schedule(&f.user,false).await.unwrap();assert!(!paused.accounts[0].schedule_enabled);
+    let coalesced=f.run(false).await.unwrap();assert_eq!(coalesced.run.id,active.runs[0].id);
+    assert!(f.run(true).await.unwrap_err().downcast_ref::<service::T212SyncError>().is_some());
+    let paused=f.schedule(false).await.unwrap();assert!(!paused.accounts[0].schedule_enabled);
     for _ in 0..4{f.ready().await;f.step().await;}
     let completed=service::status(&f.user).await.unwrap();assert_eq!(completed.runs[0].status,"succeeded");assert_eq!(completed.runs[0].inserted_count,1);assert_eq!(completed.runs[0].skipped_count,1);
     assert!(completed.accounts[0].backfill_complete);assert_eq!(completed.accounts[0].synced_through,Some(completed.runs[0].range_to));
@@ -124,7 +138,7 @@ async fn trading212_sync_schedule_resume_and_revocation(){
     assert_eq!(f.stub.0.lock().unwrap().posts,1);
     // A complete run uses the seven-day overlap and manual requests do not move
     // the paused/daily deadline.
-    let incremental=service::request_run(&f.user,false).await.unwrap();assert_eq!(incremental.run.range_from,completed.runs[0].range_to-TimeDelta::days(7));
+    let incremental=f.run(false).await.unwrap();assert_eq!(incremental.run.range_from,completed.runs[0].range_to-TimeDelta::days(7));
     let committed=completed.accounts[0].synced_through;
     f.db.execute("UPDATE auth_users SET status='disabled' WHERE id=$1",&[&f.user.as_str()]).await.unwrap();
     f.ready().await;
@@ -134,7 +148,7 @@ async fn trading212_sync_schedule_resume_and_revocation(){
     f.cleanup().await;
 
     let f=Fixture::new().await;f.stub.0.lock().unwrap().lost_ack=true;
-    let run=service::request_run(&f.user,false).await.unwrap();f.step().await;
+    let run=f.run(false).await.unwrap();f.step().await;
     assert_eq!(service::status(&f.user).await.unwrap().runs[0].error_code.as_deref(),Some("request_unconfirmed"));
     f.ready().await;f.step().await;
     assert_eq!(service::status(&f.user).await.unwrap().runs[0].report_id.as_deref(),Some("9007199254740993"));assert_eq!(f.stub.0.lock().unwrap().posts,1);
@@ -145,7 +159,7 @@ async fn trading212_sync_schedule_resume_and_revocation(){
 
     let f=Fixture::new().await;
     f.db.execute("UPDATE t212_sync_account SET backfill_cursor='epoch' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
-    let run=service::request_run(&f.user,true).await.unwrap();
+    let run=f.run(true).await.unwrap();
     let end=chrono::DateTime::from_timestamp(730*86400+1,0).unwrap();
     f.db.execute("UPDATE t212_sync_run SET range_to=$3 WHERE user_id=$1 AND id=$2",&[&f.user.as_str(),&run.run.id,&end]).await.unwrap();
     f.stub.0.lock().unwrap().csv=b"Action,Time,ISIN,No. of shares,Price / share,Currency (Price / share),Total,Currency (Total),ID,Currency conversion fee,Exchange rate\nInterest on cash,1971-01-01T00:00:00Z,,,,,1,EUR,boundary,0,1\n".to_vec();
@@ -158,13 +172,13 @@ async fn trading212_sync_schedule_resume_and_revocation(){
     f.cleanup().await;
 
     let f=Fixture::new().await;f.stub.0.lock().unwrap().reject_range=true;
-    service::request_run(&f.user,true).await.unwrap();
+    f.run(true).await.unwrap();
     for _ in 0..20{f.ready().await;f.step().await;if service::status(&f.user).await.unwrap().runs[0].status=="failed"{break;}}
     let rejected=service::status(&f.user).await.unwrap();assert_eq!(rejected.runs[0].error_code.as_deref(),Some("report_range_rejected"));assert_eq!(rejected.runs[0].cursor.timestamp(),0);assert!(rejected.accounts[0].synced_through.is_none());
     f.cleanup().await;
 
     let f=Fixture::new().await;f.stub.0.lock().unwrap().rate_once=true;
-    service::request_run(&f.user,false).await.unwrap();f.step().await;
+    f.run(false).await.unwrap();f.step().await;
     let waiting=service::status(&f.user).await.unwrap();assert_eq!(waiting.runs[0].status,"waiting");assert_eq!(waiting.runs[0].error_code.as_deref(),Some("rate_limited"));assert!(waiting.runs[0].next_attempt_at-Utc::now()>TimeDelta::seconds(118));assert_eq!(f.stub.0.lock().unwrap().posts,1);
     f.cleanup().await;
 }
@@ -188,7 +202,9 @@ async fn trading212_sync_http_security_and_management(){
     let(auth,session)=f.browser_session().await;
     let router=crate::api::routes::create_router(auth.clone()).unwrap();
     let status=browser_request(router.clone(),&session,"GET","/api/trading/sync",json!(null),false).await;
-    assert_eq!(status.status(),StatusCode::OK);assert!(response_json(status).await["available"].as_bool().unwrap());
+    assert_eq!(status.status(),StatusCode::OK);let displayed=response_json(status).await;
+    assert_eq!(displayed["available"],true);assert_eq!(displayed["current_account_id"],f.account.as_str());
+    assert_eq!(displayed["connection_generation"],GENERATION);assert_eq!(displayed["ledger_effects"],"0");
     {let state=f.stub.0.lock().unwrap();assert_eq!((state.posts,state.reads),(0,0));}
     let denied=browser_request(router.clone(),&session,"PUT","/api/trading/sync/scheduler",json!({"enabled":true}),false).await;
     assert_eq!(denied.status(),StatusCode::FORBIDDEN);
@@ -208,7 +224,7 @@ async fn trading212_sync_http_security_and_management(){
     let foreign=router.clone().oneshot(axum::http::Request::builder().method("POST").uri("/api/statement-imports").header("cookie",format!("doughbox_session={}",session.raw_cookie)).header("origin","http://localhost:5173").header("x-csrf-token",&session.session.csrf_token).header("content-type","multipart/form-data; boundary=fixture").body(axum::body::Body::from(multipart)).unwrap()).await.unwrap();
     assert_eq!(foreign.status(),StatusCode::NOT_FOUND);
     assert_eq!(f.db.query_one("SELECT count(*) FROM statement_import_job",&[]).await.unwrap().get::<_,i64>(0),0);
-    let queued=browser_request(router.clone(),&session,"POST","/api/trading/sync/runs",json!({}),true).await;assert_eq!(queued.status(),StatusCode::ACCEPTED);
+    let queued=browser_request(router.clone(),&session,"POST","/api/trading/sync/runs",json!({"account_id":displayed["current_account_id"],"connection_generation":displayed["connection_generation"]}),true).await;assert_eq!(queued.status(),StatusCode::ACCEPTED);
     assert_eq!(f.stub.0.lock().unwrap().posts,0);
     for _ in 0..4 {f.ready().await;f.step().await;}
     let staged=service::status(&f.user).await.unwrap();assert_eq!(staged.review_batches.len(),1);
@@ -218,7 +234,7 @@ async fn trading212_sync_http_security_and_management(){
     let review=browser_request(router.clone(),&session,"GET",&format!("/api/trading/sync/reviews?batch_id={batch}"),json!(null),false).await;
     assert_eq!(review.status(),StatusCode::OK);let review=response_json(review).await;
     let row=&review["items"][0];assert_eq!(row["kind"],"dividend");assert_eq!(row["candidates"][0]["ledger_id"],"pre-feature-dividend");
-    let decision=json!({"action":"match_existing","batch_id":batch,"row_number":row["row_number"],"version":row["version"],"account_id":f.account,"kind":"dividend","ledger_id":"pre-feature-dividend","accept_recorded_values":false});
+    let decision=json!({"action":"match_existing","batch_id":batch,"row_number":row["row_number"],"version":row["version"],"evidence_version":row["candidates"][0]["evidence_version"],"account_id":f.account,"kind":"dividend","ledger_id":"pre-feature-dividend","accept_recorded_values":false});
     let mut foreign_decision=decision.clone();foreign_decision["account_id"]=json!(foreign_account);
     let foreign=browser_request(router.clone(),&session,"POST","/api/trading/sync/reviews",json!({"decisions":[foreign_decision]}),true).await;
     assert_eq!(foreign.status(),StatusCode::NOT_FOUND);
@@ -230,6 +246,7 @@ async fn trading212_sync_http_security_and_management(){
     let replay=browser_request(router.clone(),&session,"POST","/api/trading/sync/reviews",json!({"decisions":[decision]}),true).await;assert_eq!(replay.status(),StatusCode::OK);
     let completed=service::status(&f.user).await.unwrap();assert!(completed.review_batches.is_empty());assert_eq!(completed.runs[0].status,"succeeded");
     assert_eq!((completed.runs[0].inserted_count,completed.runs[0].matched_count,completed.runs[0].review_count),(4,1,0));
+    assert_eq!(completed.ledger_effects,"5");
     assert_eq!(f.db.query_one("SELECT (SELECT count(*) FROM trade)+(SELECT count(*) FROM dividend)+(SELECT count(*) FROM interest)+(SELECT count(*) FROM fx_conversion)",&[]).await.unwrap().get::<_,i64>(0),5);
     let preserved=f.db.query_one("SELECT created_via,imported_at FROM t212_activity_event WHERE user_id=$1 AND dividend_id='pre-feature-dividend'",&[&f.user.as_str()]).await.unwrap();assert_eq!(preserved.get::<_,String>(0),"legacy");assert!(preserved.get::<_,Option<chrono::DateTime<Utc>>>(1).is_none());
     let start=Utc::now()-TimeDelta::days(20);let end=Utc::now()+TimeDelta::days(1);
@@ -249,7 +266,7 @@ async fn trading212_sync_http_security_and_management(){
 async fn trading212_sync_parser_session_loss_and_preapply_revocation() {
     for fault in ["session_loss","owner_disable","account_replace"] {
         let mut f=Fixture::new().await;
-        let run=service::request_run(&f.user,false).await.unwrap();
+        let run=f.run(false).await.unwrap();
         let time=(run.run.range_from+TimeDelta::seconds(1)).to_rfc3339();
         {
             let mut state=f.stub.0.lock().unwrap();
@@ -326,7 +343,7 @@ async fn trading212_sync_failed_reports_do_not_advance_coverage() {
                 _=>unreachable!(),
             }
         }
-        let run=service::request_run(&f.user,false).await.unwrap();
+        let run=f.run(false).await.unwrap();
         f.step().await;
         if failure!="forbidden" {f.ready().await;f.step().await;}
         let status=service::status(&f.user).await.unwrap();let result=&status.runs[0];
@@ -352,7 +369,7 @@ async fn trading212_sync_failed_reports_do_not_advance_coverage() {
 #[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
 async fn trading212_sync_overdue_catchup_late_arrival_and_full_rescan() {
     let f=Fixture::new().await;
-    service::request_run(&f.user,false).await.unwrap();
+    f.run(false).await.unwrap();
     for _ in 0..4 {f.ready().await;f.step().await;}
     let baseline=service::status(&f.user).await.unwrap();
     assert_eq!(baseline.runs[0].status,"succeeded");
@@ -360,12 +377,12 @@ async fn trading212_sync_overdue_catchup_late_arrival_and_full_rescan() {
     let late=(covered-TimeDelta::days(3)).to_rfc3339();
     let old=(covered-TimeDelta::days(10)).to_rfc3339();
     f.stub.0.lock().unwrap().csv=format!("Action,Time,ISIN,No. of shares,Price / share,Currency (Price / share),Total,Currency (Total),ID,Currency conversion fee,Exchange rate\nInterest on cash,{late},,,,,1.40,EUR,late-arrival,0,1\nInterest on cash,{old},,,,,1.80,EUR,older-missing,0,1\n").into_bytes();
-    service::save_schedule(&f.user,true).await.unwrap();
+    f.schedule(true).await.unwrap();
     f.db.execute("UPDATE t212_sync_account SET next_run_at=clock_timestamp()-interval '72 hours' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
     f.ready().await;
     let runtime=service::T212SyncRuntime::start();
     tokio::time::timeout(std::time::Duration::from_secs(5),async {
-        loop {if f.stub.0.lock().unwrap().posts==2 {break;}tokio::time::sleep(std::time::Duration::from_millis(10)).await;}
+        loop {if f.db.query_opt("SELECT 1 FROM t212_sync_run WHERE trigger='scheduled' AND report_id IS NOT NULL",&[]).await.unwrap().is_some(){break;}tokio::time::sleep(std::time::Duration::from_millis(10)).await;}
     }).await.unwrap();
     runtime.shutdown().await;
     let caught_up=service::status(&f.user).await.unwrap();
@@ -375,7 +392,7 @@ async fn trading212_sync_overdue_catchup_late_arrival_and_full_rescan() {
     assert!((deadline-caught_up.runs[0].created_at-TimeDelta::hours(24)).abs()<TimeDelta::seconds(5));
     for _ in 0..4 {f.ready().await;f.step().await;}
     assert_eq!(f.db.query_one("SELECT sum(amount) FROM interest",&[]).await.unwrap().get::<_,rust_decimal::Decimal>(0),rust_decimal_macros::dec!(2.6));
-    let full=service::request_run(&f.user,true).await.unwrap();
+    let full=f.run(true).await.unwrap();
     assert_eq!(full.run.range_from.timestamp(),0);
     let max_steps=((full.run.range_to-full.run.range_from).num_days()/365+1)*2+3;
     for _ in 0..max_steps {
@@ -402,8 +419,11 @@ async fn demo_connection_syncs_its_own_activity() {
     assert!(status.available, "{:?}", status.unavailable_reason);
     assert_eq!(status.current_account_id.as_deref(), Some(f.account.as_str()));
     assert_eq!(status.accounts.iter().find(|account| account.id==f.account).unwrap().environment, "demo");
-    service::request_run(&f.user, false).await.unwrap();
-    f.step().await;
+    f.run(false).await.unwrap();
+    for _ in 0..4{f.ready().await;f.step().await;}
+    let done=service::status(&f.user).await.unwrap();assert_eq!(done.runs[0].status,"succeeded");assert_eq!(done.runs[0].inserted_count,1);
+    assert_eq!(f.db.query_one("SELECT count(*) FROM interest",&[]).await.unwrap().get::<_,i64>(0),0);
+    assert_eq!(f.db.query_one("SELECT count(*) FROM t212_activity_event WHERE account_id=$1 AND kind='interest'",&[&f.account]).await.unwrap().get::<_,i64>(0),1);
     let environments:Vec<String>=f.db.query("SELECT DISTINCT environment FROM trading_rate_limit",&[]).await.unwrap().into_iter().map(|row| row.get(0)).collect();
     assert_eq!(environments, vec!["demo".to_string()]);
     f.cleanup().await;
@@ -412,21 +432,22 @@ async fn demo_connection_syncs_its_own_activity() {
 #[tokio::test]
 #[ignore = "Requires an isolated PostgreSQL 17 TEST_POSTGRES_URL"]
 async fn refused_csv_export_uses_authorized_history_access() {
-    for lost_ack in [false,true] {
+    for refusal in ["create","recover","poll"] {
         let f=Fixture::new().await;
         f.db.execute("UPDATE trading_connection SET environment='demo' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
         f.db.execute("UPDATE t212_sync_account SET environment='demo' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
-        let run=service::request_run(&f.user,false).await.unwrap();
+        let run=f.run(false).await.unwrap();
         {
             let mut state=f.stub.0.lock().unwrap();
-            state.lost_ack=lost_ack;
-            state.forbidden=!lost_ack;
+            state.lost_ack=refusal=="recover";
+            state.forbidden=refusal=="create";
             state.forbidden_body=Some(r#"{"type":"/api-errors/not-available-in-demo-account"}"#.to_owned());
             state.history_fill=Some((run.run.range_from+TimeDelta::seconds(1)).to_rfc3339());
         }
         f.step().await;
-        if lost_ack {
-            assert_eq!(service::status(&f.user).await.unwrap().runs[0].error_code.as_deref(),Some("request_unconfirmed"));
+        if refusal!="create" {
+            let run=&service::status(&f.user).await.unwrap().runs[0];
+            if refusal=="recover"{assert_eq!(run.error_code.as_deref(),Some("request_unconfirmed"));}else{assert_eq!(run.phase,"poll_report");}
             f.stub.0.lock().unwrap().reports_forbidden=true;
             f.ready().await;f.step().await;
         }
@@ -443,8 +464,9 @@ async fn refused_csv_export_uses_authorized_history_access() {
         assert_eq!(status.accounts[0].synced_through,Some(run.run.range_to));
         assert_eq!(status.accounts[0].environment,"demo");
         assert_eq!(f.stub.0.lock().unwrap().posts,1);
-        assert_eq!(f.stub.0.lock().unwrap().reads,usize::from(lost_ack));
-        assert_eq!(f.db.query_one("SELECT count(*) FROM trade",&[]).await.unwrap().get::<_,i64>(0),1);
+        assert_eq!(f.stub.0.lock().unwrap().reads,if refusal=="create"{1}else{2});
+        assert_eq!(f.db.query_one("SELECT count(*) FROM trade",&[]).await.unwrap().get::<_,i64>(0),0);
+        assert_eq!(f.db.query_one("SELECT count(*) FROM t212_activity_event WHERE account_id=$1 AND kind='trade'",&[&f.account]).await.unwrap().get::<_,i64>(0),1);
         let environments:Vec<String>=f.db.query("SELECT DISTINCT environment FROM trading_rate_limit",&[]).await.unwrap().into_iter().map(|row|row.get(0)).collect();
         assert_eq!(environments,vec!["demo".to_string()]);
         f.cleanup().await;
@@ -456,7 +478,7 @@ async fn refused_csv_export_uses_authorized_history_access() {
 async fn history_preparation_cancels_blocked_fx_before_releasing_session() {
     for fault in ["shutdown","session_loss"] {
         let f=Fixture::new().await;
-        let run=service::request_run(&f.user,false).await.unwrap();
+        let run=f.run(false).await.unwrap();
         {
             let mut state=f.stub.0.lock().unwrap();
             state.forbidden=true;
@@ -510,7 +532,7 @@ async fn history_preparation_cancels_blocked_fx_before_releasing_session() {
 async fn lost_ack_missing_named_history_scope_remains_terminal() {
     let f=Fixture::new().await;
     f.stub.0.lock().unwrap().lost_ack=true;
-    let run=service::request_run(&f.user,false).await.unwrap();
+    let run=f.run(false).await.unwrap();
     f.step().await;
     f.stub.0.lock().unwrap().reports_forbidden=true;
     f.ready().await;f.step().await;
@@ -521,4 +543,152 @@ async fn lost_ack_missing_named_history_scope_remains_terminal() {
     assert!(state.accounts[0].synced_through.is_none());
     assert_eq!(f.stub.0.lock().unwrap().posts,1);
     f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
+async fn stale_tab_cannot_schedule_or_rescan_a_replaced_connection() {
+    let mut f=Fixture::new().await;
+    let (auth,session)=f.browser_session().await;
+    let router=crate::api::routes::create_router(auth).unwrap();
+    let displayed=response_json(browser_request(router.clone(),&session,"GET","/api/trading/sync",Value::Null,false).await).await;
+    f.db.execute("UPDATE trading_connection SET generation='replacement' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
+    for (account,generation) in [
+        (&displayed["current_account_id"],&displayed["connection_generation"]),
+        (&json!("other-account"),&json!("replacement")),
+    ] {
+        for (method,path,action) in [("PUT","/api/trading/sync/scheduler","enabled"),("POST","/api/trading/sync/runs","full_history")] {
+            let mut body=json!({"account_id":account,"connection_generation":generation});body[action]=json!(true);
+            let response=browser_request(router.clone(),&session,method,path,body,true).await;
+            assert_eq!(response.status(),StatusCode::CONFLICT);
+            assert_eq!(response_json(response).await["error"],"TradingSyncConnectionChanged");
+        }
+    }
+    let status=service::status(&f.user).await.unwrap();
+    assert!(status.runs.is_empty());assert!(!status.accounts[0].schedule_enabled);assert!(status.accounts[0].next_run_at.is_none());
+    assert_eq!(status.connection_generation.as_deref(),Some("replacement"));
+    f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
+async fn losing_driver_during_owner_query_releases_worker_before_unlock() {
+    let f=Fixture::new().await;f.run(false).await.unwrap();
+    let mut blocker=super::super::reconciliation::connect_schema(&f.schema).await;
+    let tx=blocker.transaction().await.unwrap();
+    let holder:i32=tx.query_one("SELECT pg_backend_pid() FROM auth_users WHERE id=$1 FOR UPDATE",&[&f.user.as_str()]).await.unwrap().get(0);
+    let (_stop,worker)=f.spawn_step();
+    let pid:i32=tokio::time::timeout(std::time::Duration::from_secs(5),async{
+        loop {
+            if let Some(row)=f.db.query_opt("SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",&[&holder]).await.unwrap(){break row.get(0);}
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("worker must be waiting on a query on the lock-owning client");
+    assert!(f.db.query_one("SELECT pg_terminate_backend($1)",&[&pid]).await.unwrap().get::<_,bool>(0));
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5),worker).await.expect("driver must release pending query").unwrap().is_err());
+    assert_eq!(f.stub.0.lock().unwrap().posts,0);
+    tx.rollback().await.unwrap();
+    f.step().await;assert_eq!(service::status(&f.user).await.unwrap().runs[0].phase,"poll_report");
+    drop(blocker);f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
+async fn restart_before_rescan_post_never_adopts_the_previous_export() {
+    let f=Fixture::new().await;
+    // The completed scan and the rescan will request the same first 365 days.
+    let old=f.run(true).await.unwrap();
+    f.db.execute("UPDATE t212_sync_run SET range_to='1971-01-01T00:00:00Z' WHERE id=$1",&[&old.run.id]).await.unwrap();
+    f.stub.0.lock().unwrap().report_status=Some("Finished");
+    f.step().await;f.ready().await;f.step().await;
+    assert_eq!(service::status(&f.user).await.unwrap().runs[0].status,"succeeded");
+    let new=f.run(true).await.unwrap();f.ready().await;
+    let mut blocker=super::super::reconciliation::connect_schema(&f.schema).await;
+    let tx=blocker.transaction().await.unwrap();
+    tx.query_one("SELECT 1 FROM trading_rate_limit WHERE bucket='export_create' FOR UPDATE",&[]).await.unwrap();
+    let (_stop,worker)=f.spawn_step();
+    tokio::time::timeout(std::time::Duration::from_secs(5),async{
+        loop {
+            if let Some(row)=f.db.query_opt("SELECT prior_report_ids FROM t212_sync_run WHERE id=$1 AND report_requested_at IS NOT NULL",&[&new.run.id]).await.unwrap(){
+                assert_eq!(row.get::<_,Vec<String>>(0),[FIRST_REPORT.to_string()]);break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("snapshot must commit before POST admission");
+    let lock=format!("doughbox:t212-sync:{}:{}",f.user.as_str(),f.account);
+    let killed:bool=f.db.query_one("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND granted AND objsubid=1 AND classid=((hashtextextended($1,0)>>32)&4294967295)::oid AND objid=(hashtextextended($1,0)&4294967295)::oid",&[&lock]).await.unwrap().get(0);
+    assert!(killed);
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5),worker).await.unwrap().unwrap().is_err());
+    assert_eq!(f.stub.0.lock().unwrap().posts,1);
+    tx.rollback().await.unwrap();
+    f.ready().await;f.step().await;
+    let run=&service::status(&f.user).await.unwrap().runs[0];
+    assert_eq!(run.phase,"poll_report");assert_eq!(run.report_id,Some((FIRST_REPORT+1).to_string()));
+    assert_eq!(f.stub.0.lock().unwrap().posts,2);
+    drop(blocker);f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
+async fn transient_history_page_failure_retries_saved_cursor_without_collapsing_payments() {
+    let f=Fixture::new().await;
+    let run=f.run(false).await.unwrap();
+    {
+        let mut state=f.stub.0.lock().unwrap();
+        state.forbidden=true;state.forbidden_body=Some(r#"{"type":"/api-errors/not-available-in-demo-account"}"#.into());
+        state.paged_transactions=true;state.fail_page_once=true;
+        state.history_transaction=Some(json!({"dateTime":(run.run.range_from+TimeDelta::seconds(1)).to_rfc3339(),"type":"INTEREST_ON_FREE_CASH","amount":1.5,"currency":"EUR"}));
+    }
+    for _ in 0..4{f.ready().await;f.step().await;}
+    let page_one=service::status(&f.user).await.unwrap();assert_eq!(page_one.runs[0].report_id.as_deref(),Some(SECOND_PAGE));assert_eq!(page_one.runs[0].inserted_count,1);
+    f.ready().await;f.step().await;
+    let deferred=service::status(&f.user).await.unwrap();let waiting=&deferred.runs[0];
+    assert_eq!(waiting.status,"waiting");assert_eq!(waiting.report_id.as_deref(),Some(SECOND_PAGE));
+    assert_eq!(waiting.error_code.as_deref(),Some("history_unavailable"));assert_eq!(waiting.cursor,run.run.cursor);
+    assert!(waiting.next_attempt_at>Utc::now());assert!(deferred.accounts[0].synced_through.is_none());
+    f.ready().await;f.step().await;
+    let done=service::status(&f.user).await.unwrap();assert_eq!(done.runs[0].status,"succeeded");assert_eq!(done.runs[0].inserted_count,2);
+    assert_eq!(done.accounts[0].synced_through,Some(run.run.range_to));
+    assert_eq!(f.stub.0.lock().unwrap().transaction_paths,["/equity/history/transactions?limit=50",SECOND_PAGE,SECOND_PAGE]);
+    let amounts=f.db.query_one("SELECT count(*),sum(amount) FROM interest",&[]).await.unwrap();
+    assert_eq!(amounts.get::<_,i64>(0),2);assert_eq!(amounts.get::<_,rust_decimal::Decimal>(1),rust_decimal_macros::dec!(3));
+    // A complete but malformed financial page is not a transport retry.
+    f.run(false).await.unwrap();
+    {
+        let mut state=f.stub.0.lock().unwrap();
+        state.paged_transactions=false;
+        state.history_transaction.as_mut().unwrap()["dateTime"]=json!("malformed");
+    }
+    for _ in 0..4{f.ready().await;f.step().await;}
+    let failed=service::status(&f.user).await.unwrap();
+    assert_eq!(failed.runs[0].status,"failed");assert_eq!(failed.runs[0].error_code.as_deref(),Some("report_import_failed"));
+    assert_eq!(failed.accounts[0].synced_through,done.accounts[0].synced_through);
+    f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore="Requires isolated PostgreSQL 17 TEST_POSTGRES_URL"]
+async fn scheduler_skips_locked_owner_and_dispatches_another_due_account() {
+    let mut f=Fixture::new().await;let other=UserId::new();
+    f.schedule(true).await.unwrap();
+    let setup=f.db.transaction().await.unwrap();
+    setup.execute("UPDATE t212_sync_account SET next_run_at='epoch' WHERE user_id=$1",&[&f.user.as_str()]).await.unwrap();
+    setup.execute("INSERT INTO auth_users(id,username,password_hash,totp_secret_encrypted,role,status) VALUES($1,'other-schedule-owner','fixture','fixture','member','active')",&[&other.as_str()]).await.unwrap();
+    auth::initialize_private_defaults(&other,&setup).await.unwrap();
+    setup.execute("UPDATE trading_connection c SET generation=a.generation,environment=a.environment,credentials=a.credentials,account=a.account FROM trading_connection a WHERE c.user_id=$1 AND a.user_id=$2",&[&other.as_str(),&f.user.as_str()]).await.unwrap();
+    setup.execute("INSERT INTO t212_sync_account(user_id,id,broker_account_id,currency,schedule_enabled,next_run_at) VALUES($1,'other-schedule-account','history-account','EUR',true,now())",&[&other.as_str()]).await.unwrap();
+    setup.commit().await.unwrap();
+    let mut blocker=super::super::reconciliation::connect_schema(&f.schema).await;
+    let tx=blocker.transaction().await.unwrap();
+    tx.query_one("SELECT 1 FROM auth_users WHERE id=$1 FOR UPDATE",&[&f.user.as_str()]).await.unwrap();
+    let runtime=service::T212SyncRuntime::start();
+    tokio::time::timeout(std::time::Duration::from_secs(5),async{
+        loop{
+            if f.db.query_opt("SELECT 1 FROM t212_sync_run WHERE user_id=$1 AND report_id IS NOT NULL",&[&other.as_str()]).await.unwrap().is_some(){break;}
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("unrelated schedule and dispatch must finish while first owner remains locked");
+    runtime.shutdown().await;
+    assert!(service::status(&f.user).await.unwrap().runs.is_empty());
+    tx.rollback().await.unwrap();drop(blocker);f.cleanup().await;
 }

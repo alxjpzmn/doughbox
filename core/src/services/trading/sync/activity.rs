@@ -14,7 +14,10 @@ const HEADERS: [&str; 16] = [
 /// are filtered; malformed timestamps must never be mistaken for complete coverage.
 pub(super) fn history_csv(feed: &str, items: &[Value], from: DateTime<Utc>, to: DateTime<Utc>, instruments: &Value) -> anyhow::Result<String> {
     let mut writer = csv::Writer::from_writer(Vec::new());
-    writer.write_record(HEADERS)?;
+    // Only executions need the API quote convention. Keep the serialized
+    // contents (and hence saved batch digests) of the other feeds unchanged.
+    let orders = feed == "orders";
+    writer.write_record(HEADERS.into_iter().chain(orders.then_some("Exchange rate direction")))?;
     for item in items {
         let row = match feed {
             "orders" => order_row(item, from, to, instruments)?,
@@ -22,7 +25,9 @@ pub(super) fn history_csv(feed: &str, items: &[Value], from: DateTime<Utc>, to: 
             "transactions" => transaction_row(item, from, to)?,
             _ => anyhow::bail!("Unknown Trading 212 history feed"),
         };
-        if let Some(row) = row { writer.write_record(row)?; }
+        if let Some(row) = row {
+            writer.write_record(row.iter().map(String::as_str).chain(orders.then_some("multiply")))?;
+        }
     }
     let bytes = writer.into_inner().map_err(|_| anyhow!("Could not encode Trading 212 activity"))?;
     String::from_utf8(bytes).context("Could not encode Trading 212 activity")
@@ -39,32 +44,40 @@ fn order_row(item: &Value, from: DateTime<Utc>, to: DateTime<Utc>, instruments: 
     let time = timestamp(fill, "filledAt")?;
     if !in_range(time, from, to) { return Ok(None); }
     let time = text(fill, "filledAt").expect("validated timestamp");
-    if text(fill, "type") != Some("TRADE") { return Ok(Some(skipped("Unsupported fill", time))); }
-    let Some(units) = fill.get("quantity").and_then(decimal) else { return Ok(Some(skipped("Invalid fill", time))); };
-    let Some(price) = fill.get("price").and_then(decimal) else { return Ok(Some(skipped("Invalid fill", time))); };
-    if units.is_zero() || price <= Decimal::ZERO { return Ok(Some(skipped("Invalid fill", time))); }
+    let fill_type = text(fill, "type").context("Trading 212 execution is missing its type")?;
+    if fill_type != "TRADE" { return Ok(Some(skipped("Unsupported fill", time))); }
+    let units = fill.get("quantity").and_then(decimal).context("Trading 212 execution has an invalid quantity")?;
+    let price = fill.get("price").and_then(decimal).context("Trading 212 execution has an invalid price")?;
+    ensure!(!units.is_zero() && price > Decimal::ZERO, "Trading 212 execution has an invalid quantity or price");
     let side = text(order, "side").unwrap_or(if units.is_sign_negative() { "SELL" } else { "BUY" });
-    let action = match side { "BUY" => "Market buy", "SELL" => "Market sell", _ => return Ok(Some(skipped("Invalid fill direction", time))) };
+    let action = match side { "BUY" => "Market buy", "SELL" => "Market sell", _ => anyhow::bail!("Trading 212 execution has an invalid side") };
     let units = units.abs();
     let ticker = text(order, "ticker").unwrap_or("");
     let isin = order.get("instrument").and_then(|instrument| text(instrument, "isin"))
-        .or_else(|| catalog_field(instruments, ticker, "isin"));
-    let Some(isin) = isin else { return Ok(Some(skipped("Missing ISIN", time))); };
+        .or_else(|| catalog_field(instruments, ticker, "isin"))
+        .filter(|isin| !isin.trim().is_empty()).context("Trading 212 execution is missing its ISIN")?;
     let price_currency = order.get("instrument").and_then(|instrument| text(instrument, "currency"))
-        .or_else(|| catalog_field(instruments, ticker, "currency")).unwrap_or("");
-    let impact = fill.get("walletImpact");
-    let total_currency = impact.and_then(|impact| text(impact, "currency")).unwrap_or(price_currency);
-    if !currency(price_currency) || !currency(total_currency) { return Ok(Some(skipped("Invalid fill currency", time))); }
-    let rate = if price_currency == total_currency { Decimal::ONE } else {
-        match impact.and_then(|impact| impact.get("fxRate")).and_then(decimal) {
-            Some(rate) if rate > Decimal::ZERO => rate,
-            _ => return Ok(Some(skipped("Missing exchange rate", time))),
-        }
+        .or_else(|| catalog_field(instruments, ticker, "currency"))
+        .filter(|code| currency(code)).context("Trading 212 execution has no valid price currency")?;
+    let impact = fill.get("walletImpact").context("Trading 212 execution is missing its wallet impact")?;
+    let total_currency = text(impact, "currency").filter(|code| currency(code))
+        .context("Trading 212 execution has no valid settlement currency")?;
+    // API fxRate is settlement per instrument unit, whereas the broker CSV
+    // quotes instrument per settlement unit. Preserve the raw quote, not its
+    // (possibly non-terminating) reciprocal.
+    let rate = match impact.get("fxRate").filter(|rate| !rate.is_null()) {
+        None if price_currency == total_currency => Decimal::ONE,
+        value => value.and_then(decimal).filter(|rate| *rate > Decimal::ZERO)
+            .context("Trading 212 execution is missing a valid exchange rate")?,
     };
     // All charges on a fill are execution costs, including stamp duty and
     // transaction taxes. Preserve each currency until dated EUR enrichment.
-    let execution_fees = execution_fees(impact.and_then(|impact| impact.get("taxes")))?;
-    let total = units.checked_mul(price).context("Trading 212 fill exceeds decimal precision")?;
+    let execution_fees = execution_fees(impact.get("taxes"))?;
+    let total = match impact.get("netValue").filter(|amount| !amount.is_null()) {
+        Some(amount) => decimal(amount).context("Trading 212 execution has an invalid net settlement")?,
+        None => price.checked_mul(rate).and_then(|settled| settled.checked_mul(units))
+            .context("Trading 212 fill exceeds decimal precision")?,
+    };
     Ok(Some([
         action.into(), time.into(), isin.into(), plain(units), plain(price), price_currency.into(),
         plain(total), total_currency.into(), id_text(fill.get("id")), "0".into(), plain(rate),
@@ -156,7 +169,7 @@ fn currency(value: &str) -> bool { value.len() == 3 && value.bytes().all(|byte| 
 
 /// Broker pagination must stay on the current history feed.
 pub(super) fn next_history_path(feed: &str, next: Option<&str>) -> anyhow::Result<Option<String>> {
-    let Some(next) = next.map(str::trim).filter(|next| !next.is_empty() && *next != "null") else { return Ok(None); };
+    let Some(next) = next.map(str::trim) else { return Ok(None); };
     let path = if let Some(rest) = next.strip_prefix("/api/v0") { rest.to_owned() }
         else if let Some(query) = next.strip_prefix('?') { format!("/equity/history/{feed}?{query}") }
         else if next.starts_with("/equity/history/") { next.to_owned() }
@@ -262,5 +275,69 @@ mod tests {
         assert_eq!(batch.rows[0].native_payload["withholding_tax_reported"],false);
         let T212Financial::Dividend(dividend)=&batch.rows[0].financial else {panic!("expected dividend")};
         assert_eq!(dividend.amount,dec!(10));
+    }
+
+    #[tokio::test]
+    async fn api_fx_rate_multiplies_native_price_without_inverting_the_quote() {
+        let (from, to) = bounds();
+        let mut order = fill();
+        order["order"]["instrument"]["currency"] = json!("USD");
+        order["fill"]["price"] = json!(185.50);
+        order["fill"]["quantity"] = json!(5);
+        order["fill"]["walletImpact"] = json!({"currency":"GBP","fxRate":0.79,"netValue":732.72});
+        let csv = history_csv("orders", std::slice::from_ref(&order), from, to, &json!([])).unwrap();
+        let row = csv::Reader::from_reader(csv.as_bytes())
+            .deserialize::<std::collections::HashMap<String, String>>().next().unwrap().unwrap();
+        assert_eq!(row["Currency (Total)"], "GBP");
+        assert_eq!(row["Total"], "732.72"); // reported wallet total, not the unrounded unit settlement
+        assert_eq!(row["Exchange rate"], "0.79");
+        assert_eq!(row["Exchange rate direction"], "multiply");
+
+        // EUR settlement exercises the same broker calculation end to end
+        // without an ECB request for a GBP/EUR rate.
+        order["fill"]["walletImpact"]["currency"] = json!("EUR");
+        let csv = history_csv("orders", &[order], from, to, &json!([])).unwrap();
+        let owner = UserId::from_database("history-fx-mapping".into());
+        let batch = prepare_trading212_csv(&owner, csv.as_bytes()).await.unwrap();
+        let T212Financial::Trade(trade) = &batch.rows[0].financial else { panic!("expected trade") };
+        assert_eq!(trade.avg_price_per_unit, dec!(185.50));
+        assert_eq!(trade.eur_avg_price_per_unit, dec!(146.545));
+        let evidence = &batch.rows[0].native_payload;
+        assert_eq!(evidence["exchange_rate"], "0.79");
+        assert_eq!(evidence["settlement_currency"], "EUR");
+        assert_eq!(evidence["exchange_rate_direction"], "multiply");
+    }
+
+    #[test]
+    fn incomplete_executions_fail_the_whole_page_but_unsupported_fills_are_skippable() {
+        let (from, to) = bounds();
+        let mut no_isin = fill();
+        no_isin["order"]["instrument"]["isin"] = Value::Null;
+        no_isin["order"]["ticker"] = json!("AAPL_US_EQ");
+        let catalog = json!([{"ticker":"AAPL_US_EQ","isin":"US0378331005","currency":"EUR"}]);
+        assert!(history_csv("orders", std::slice::from_ref(&no_isin), from, to, &catalog).unwrap().contains("US0378331005"));
+        let mut no_fx = fill();
+        no_fx["order"]["instrument"]["currency"] = json!("USD");
+        let mut bad_fx = no_fx.clone();
+        bad_fx["fill"]["walletImpact"]["fxRate"] = json!(0);
+        for (item, field) in [(no_isin, "ISIN"), (no_fx, "exchange rate"), (bad_fx, "exchange rate")] {
+            let error = history_csv("orders", &[fill(), item], from, to, &json!([])).unwrap_err();
+            assert!(error.to_string().contains(field), "{error}");
+        }
+        let mut split = fill();
+        split["fill"]["type"] = json!("STOCK_SPLIT");
+        split["fill"]["walletImpact"] = Value::Null;
+        let csv = history_csv("orders", &[split], from, to, &json!([])).unwrap();
+        assert_eq!(&csv::Reader::from_reader(csv.as_bytes()).records().next().unwrap().unwrap()[0], "Unsupported fill");
+    }
+
+    #[test]
+    fn only_an_absent_pagination_link_ends_the_feed() {
+        assert_eq!(next_history_path("orders", None).unwrap(), None);
+        for malformed in ["", " \t", "null", " null "] {
+            assert!(next_history_path("orders", Some(malformed)).is_err());
+        }
+        assert_eq!(next_history_path("orders", Some("?cursor=123")).unwrap().as_deref(),
+            Some("/equity/history/orders?cursor=123"));
     }
 }

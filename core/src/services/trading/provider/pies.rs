@@ -246,8 +246,11 @@ impl BrokerClient {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        self.admit(bucket, read).await.map_err(PieBrokerError::NotSent)?;
-        self.authorize(read).await.map_err(PieBrokerError::NotSent)?;
+        if read {
+            self.admit(bucket, true).await
+        } else {
+            self.admit_mutation(super::Mutation::Pie).await
+        }.map_err(PieBrokerError::NotSent)?;
         let response = request.send().await.map_err(|_| PieBrokerError::Unknown(
             "Trading 212 Pie request could not be confirmed; do not retry mutations automatically".into()))?;
         let status = response.status();
@@ -471,9 +474,11 @@ mod tests {
             }
         }
     }
+    type RecordedRequest = (Method, String, Value, String);
+
     struct Fixture {
         broker: BrokerClient,
-        calls: Arc<Mutex<Vec<(Method, String, Value, String)>>>,
+        calls: Arc<Mutex<Vec<RecordedRequest>>>,
         server: tokio::task::JoinHandle<()>,
     }
     impl Drop for Fixture {
@@ -547,7 +552,7 @@ mod tests {
     fn settings() -> PieCreateSettings {
         PieCreateSettings {
             name: "Approved exact name".into(),
-            dividend_cash_action: DividendCashAction::REINVEST,
+            dividend_cash_action: DividendCashAction::Reinvest,
             instrument_shares: [
                 ("AAPL_US_EQ".into(), "0.7000".into()),
                 ("MSFT_US_EQ".into(), "0.3000".into()),

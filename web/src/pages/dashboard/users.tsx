@@ -3,15 +3,8 @@ import useSwr from 'swr';
 import useAuth from '@/hooks/useAuth';
 import { BASE_URL, fetcher, getPrivateRequestEpoch, isCurrentPrivateRequestEpoch, sendMutateRequest } from '@/lib/http';
 import { AccountStatus, InvitesResponse, IssuedAccountLink, Role, UserPatchRequest, UserSummary, UsersResponse } from '@/types/core';
-import { OneTimeSecret } from '@/components/composite/account-secret';
 import { AdminInstanceSettingsPanel } from '@/components/composite/application-settings';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button, Card, DataTable, EmptyState, Field, Heading, InlineAlert, OneTimeSecret, Select, StatusBadge, Tabs } from '@doughbox/design-system';
 
 type UserAction = 'role' | 'status' | 'sessions' | 'reset';
 type Feedback = { error: boolean; message: string };
@@ -46,37 +39,35 @@ const UserCard = ({ user, current, disabled, onAction }: {
     event.preventDefault();
     if (roleDraft && roleDraft !== user.role) void run('role', { role: roleDraft });
   };
-  return <Card>
-    <CardHeader>
-      <CardTitle className="break-words text-lg">{user.username ?? 'Reserved administrator'}{current && ' (you)'}</CardTitle>
-      <CardDescription>Created {new Date(String(user.created_at)).toLocaleString()}</CardDescription>
-    </CardHeader>
-    <CardContent className="space-y-4">
-      <div className="flex flex-wrap gap-2"><Badge variant="outline">{user.role}</Badge><Badge variant="outline">{user.status}</Badge><Badge variant="outline">{user.totp_enabled ? 'Authenticator enrolled' : 'Enrollment incomplete'}</Badge></div>
+  return <Card className="space-y-4 border border-[var(--ds-border-muted)]">
+    <header className="space-y-2">
+      <Heading className="break-words text-lg">{user.username ?? 'Reserved administrator'}{current && ' (you)'}</Heading>
+      <p className="text-sm text-[var(--ds-text-muted)]">Created {new Date(String(user.created_at)).toLocaleString()}</p>
+    </header>
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2"><StatusBadge>{user.role}</StatusBadge><StatusBadge>{user.status}</StatusBadge><StatusBadge>{user.totp_enabled ? 'Authenticator enrolled' : 'Enrollment incomplete'}</StatusBadge></div>
       <form onSubmit={saveRole} className="space-y-3" aria-label={`Role for ${user.username ?? 'reserved administrator'}`}>
-        <div className="max-w-xs space-y-2">
-          <Label htmlFor={`role-${user.id}`}>Account role</Label>
-          <Select value={roleDraft ?? user.role} disabled={disabled || busy !== null} onValueChange={value => {
-            if (value === Role.Admin || value === Role.Member) setRoleDraft(value);
-          }}>
-            <SelectTrigger id={`role-${user.id}`}><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value={Role.Member}>Member</SelectItem><SelectItem value={Role.Admin}>Administrator</SelectItem></SelectContent>
-          </Select>
+        <div className="max-w-xs">
+          <Field id={`role-${user.id}`} label="Account role">
+            <Select value={roleDraft ?? user.role} disabled={disabled || busy !== null} onValueChange={value => {
+              if (value === Role.Admin || value === Role.Member) setRoleDraft(value);
+            }} options={[{ value: Role.Member, label: 'Member' }, { value: Role.Admin, label: 'Administrator' }]} />
+          </Field>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={disabled || busy !== null || roleDraft === null || roleDraft === user.role}>{busy === 'role' ? 'Saving…' : 'Save role'}</Button>
-          {roleDraft !== null && <Button type="button" variant="outline" disabled={disabled || busy !== null} onClick={() => setRoleDraft(null)}>Discard role change</Button>}
+          {roleDraft !== null && <Button type="button" tone="secondary" variant="outline" disabled={disabled || busy !== null} onClick={() => setRoleDraft(null)}>Discard role change</Button>}
         </div>
       </form>
-      <p className="text-xs text-muted-foreground">Role and status changes revoke this account's sessions and automation credentials. Re-enabling an incomplete account still requires authenticator enrollment.{current && ' Changing your own role, disabling yourself, or revoking your sessions signs you out.'}</p>
+      <p className="text-xs text-[var(--ds-text-muted)]">Role and status changes revoke this account's sessions and automation credentials. Re-enabling an incomplete account still requires authenticator enrollment.{current && ' Changing your own role, disabling yourself, or revoking your sessions signs you out.'}</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={disabled || busy !== null} onClick={() => void run('status', { disabled: user.status !== AccountStatus.Disabled })}>{busy === 'status' ? 'Updating…' : user.status === AccountStatus.Disabled ? 'Re-enable account' : 'Disable account'}</Button>
-        <Button type="button" variant="outline" disabled={disabled || busy !== null} onClick={() => void run('sessions')}>{busy === 'sessions' ? 'Revoking…' : 'Revoke all sessions'}</Button>
-        <Button type="button" variant="outline" disabled={disabled || busy !== null || user.status !== AccountStatus.Active || !user.totp_enabled} onClick={() => void run('reset')}>{busy === 'reset' ? 'Issuing…' : 'Issue password-reset link'}</Button>
+        <Button type="button" tone="secondary" variant="outline" disabled={disabled || busy !== null} onClick={() => void run('status', { disabled: user.status !== AccountStatus.Disabled })}>{busy === 'status' ? 'Updating…' : user.status === AccountStatus.Disabled ? 'Re-enable account' : 'Disable account'}</Button>
+        <Button type="button" tone="secondary" variant="outline" disabled={disabled || busy !== null} onClick={() => void run('sessions')}>{busy === 'sessions' ? 'Revoking…' : 'Revoke all sessions'}</Button>
+        <Button type="button" tone="secondary" variant="outline" disabled={disabled || busy !== null || user.status !== AccountStatus.Active || !user.totp_enabled} onClick={() => void run('reset')}>{busy === 'reset' ? 'Issuing…' : 'Issue password-reset link'}</Button>
       </div>
-      <p className="text-xs text-muted-foreground">Web password-reset links expire after one hour and require the existing authenticator or an unused recovery code. If both factors are lost, the server operator must use console recovery. The last active administrator cannot be disabled or demoted.</p>
-      {feedback && <p role={feedback.error ? 'alert' : 'status'} className="break-words text-sm">{feedback.message}</p>}
-    </CardContent>
+      <p className="text-xs text-[var(--ds-text-muted)]">Web password-reset links expire after one hour and require the existing authenticator or an unused recovery code. If both factors are lost, the server operator must use console recovery. The last active administrator cannot be disabled or demoted.</p>
+      {feedback && <InlineAlert title={feedback.error ? 'Account action not completed' : 'Account action complete'} tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'}>{feedback.message}</InlineAlert>}
+    </div>
   </Card>;
 };
 
@@ -152,54 +143,57 @@ const AccountManagement = () => {
   };
 
   return <div className="space-y-6">
-    <Card>
-      <CardHeader><CardTitle>Account administration</CardTitle><CardDescription>Manage access, not portfolios. Administrators cannot impersonate another account or read its financial data.</CardDescription></CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <Card className="space-y-4 border border-[var(--ds-border-muted)]">
+      <header className="space-y-2"><Heading>Account administration</Heading><p className="text-sm text-[var(--ds-text-muted)]">Manage access, not portfolios. Administrators cannot impersonate another account or read its financial data.</p></header>
+      <div className="space-y-3 text-sm">
         <p>Sensitive changes require password and second-factor verification from the last five minutes. If prompted, verify and then explicitly retry your original action; no change is replayed automatically.</p>
         <p>Account role and status decisions, including last-administrator protection, are enforced by the server.</p>
-      </CardContent>
+      </div>
     </Card>
     {!data && !error && <p role="status">Loading accounts…</p>}
-    {error && <div role="alert" className="space-y-2"><p>Accounts could not be loaded or refreshed. Last loaded accounts, if any, are read-only.</p><Button type="button" variant="outline" disabled={busy} onClick={() => void refreshLists()}>Retry management lists</Button></div>}
-    {data?.users.length === 0 && <p>No accounts found.</p>}
+    {error && <InlineAlert title="Accounts unavailable" tone="danger" live="assertive"><div className="space-y-2"><p>Accounts could not be loaded or refreshed. Last loaded accounts, if any, are read-only.</p><Button type="button" tone="secondary" variant="outline" disabled={busy} onClick={() => void refreshLists()}>Retry management lists</Button></div></InlineAlert>}
+    {data?.users.length === 0 && <EmptyState title="No accounts found." />}
     {data?.users.map(user => <UserCard key={user.id} user={user} current={user.id === auth?.user?.id} disabled={busy || !!error} onAction={onUserAction} />)}
-    <Card>
-      <CardHeader><CardTitle>Member invitations</CardTitle><CardDescription>Share a single-use invitation manually. Links expire after seven days and require username, password, and authenticator enrollment.</CardDescription></CardHeader>
-      <CardContent className="space-y-4">
+    <Card className="space-y-4 border border-[var(--ds-border-muted)]">
+      <header className="space-y-2"><Heading>Member invitations</Heading><p className="text-sm text-[var(--ds-text-muted)]">Share a single-use invitation manually. Links expire after seven days and require username, password, and authenticator enrollment.</p></header>
+      <div className="space-y-4">
         <Button type="button" disabled={busy || !!inviteError || !inviteData} onClick={() => void createInvite()}>{busy ? 'Working…' : 'Create member invitation'}</Button>
         {!inviteData && !inviteError && <p role="status">Loading invitations…</p>}
-        {inviteError && <div role="alert" className="space-y-2"><p>Invitations could not be loaded or refreshed.</p><Button type="button" variant="outline" disabled={busy} onClick={() => void refreshLists()}>Retry management lists</Button></div>}
-        {inviteData && <div className="overflow-x-auto"><Table>
-          <TableHeader><TableRow><TableHead>Created</TableHead><TableHead>Expires</TableHead><TableHead>Status</TableHead><TableHead>Action</TableHead></TableRow></TableHeader>
-          <TableBody>{inviteData.invites.map(invite => {
-            const expired = new Date(String(invite.expires_at)).getTime() <= Date.now();
-            const active = !invite.consumed_at && !invite.revoked_at && !expired;
-            return <TableRow key={invite.id}>
-              <TableCell>{new Date(String(invite.created_at)).toLocaleString()}</TableCell>
-              <TableCell>{new Date(String(invite.expires_at)).toLocaleString()}</TableCell>
-              <TableCell>{invite.consumed_at ? 'Used' : invite.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Available'}</TableCell>
-              <TableCell><Button type="button" variant="outline" size="sm" aria-label={`Revoke invitation created ${new Date(String(invite.created_at)).toLocaleString()}`} disabled={busy || !!inviteError || !active} onClick={() => void revokeInvite(invite.id)}>Revoke</Button></TableCell>
-            </TableRow>;
-          })}</TableBody>
-        </Table>{inviteData.invites.length === 0 && <p className="py-3 text-sm text-muted-foreground">No invitations issued.</p>}</div>}
-      </CardContent>
+        {inviteError && <InlineAlert title="Invitations unavailable" tone="danger" live="assertive"><div className="space-y-2"><p>Invitations could not be loaded or refreshed.</p><Button type="button" tone="secondary" variant="outline" disabled={busy} onClick={() => void refreshLists()}>Retry management lists</Button></div></InlineAlert>}
+        {inviteData && <DataTable label="Member invitations" rowKey={invite => invite.id} empty="No invitations issued."
+          rows={inviteData.invites.map(invite => {
+            const expiry = new Date(String(invite.expires_at));
+            return {
+              id: invite.id,
+              created: new Date(String(invite.created_at)).toLocaleString(),
+              expiry: expiry.toLocaleString(),
+              status: invite.consumed_at ? 'Used' : invite.revoked_at ? 'Revoked' : expiry.getTime() <= Date.now() ? 'Expired' : 'Available',
+            };
+          })} columns={[
+          { key: 'created', label: 'Created', rowHeader: true, value: invite => invite.created },
+          { key: 'expiry', label: 'Expires', value: invite => invite.expiry },
+          { key: 'status', label: 'Status', value: invite => <StatusBadge tone={invite.status === 'Available' ? 'success' : 'neutral'}>{invite.status}</StatusBadge> },
+          { key: 'action', label: 'Action', value: invite => <Button type="button" tone="secondary" variant="outline" size="sm"
+            aria-label={`Revoke invitation created ${invite.created}`} disabled={busy || !!inviteError || invite.status !== 'Available'}
+            onClick={() => void revokeInvite(invite.id)}>Revoke</Button> },
+        ]} />}
+      </div>
     </Card>
     {secret && <section className="space-y-2" aria-label="New account link">
-      <p className="text-sm text-muted-foreground">Shown only now. Expires {new Date(String(secret.expiresAt)).toLocaleString()}. Treat this link as a credential and share it only with the intended recipient.</p>
-      <OneTimeSecret title={secret.title} value={secret.value} onHide={() => setSecret(null)} />
+      <p className="text-sm text-[var(--ds-text-muted)]">Shown only now. Expires {new Date(String(secret.expiresAt)).toLocaleString()}. Treat this link as a credential and share it only with the intended recipient.</p>
+      <OneTimeSecret title={secret.title} secret={secret.value} onHide={() => setSecret(null)} />
     </section>}
-    {feedback && <p role={feedback.error ? 'alert' : 'status'} className="break-words text-sm">{feedback.message}</p>}
+    {feedback && <InlineAlert title={feedback.error ? 'Management action not completed' : 'Management update'} tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'}>{feedback.message}</InlineAlert>}
   </div>;
 };
 
 const Users = () => {
   const { auth, status } = useAuth();
   if (status !== 'ready' || auth?.stage !== 'authenticated' || auth.user?.role !== Role.Admin) return <p role="status">Administrator access is required.</p>;
-  return <Tabs defaultValue="accounts" className="space-y-6 max-md:pb-28">
-    <TabsList className="h-auto flex-wrap" aria-label="Administration sections"><TabsTrigger value="accounts" className="min-h-11">Users &amp; invitations</TabsTrigger><TabsTrigger value="instance" className="min-h-11">Instance controls</TabsTrigger></TabsList>
-    <TabsContent value="accounts"><AccountManagement /></TabsContent>
-    <TabsContent value="instance"><AdminInstanceSettingsPanel /></TabsContent>
-  </Tabs>;
+  return <Tabs label="Administration sections" defaultValue="accounts" items={[
+    { id: 'accounts', label: 'Users & invitations', content: <AccountManagement /> },
+    { id: 'instance', label: 'Instance controls', content: <AdminInstanceSettingsPanel /> },
+  ]} />;
 };
 
 export default Users;

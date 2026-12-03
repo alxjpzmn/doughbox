@@ -6,11 +6,14 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export const formatCurrency = (number: number, currency: string = 'EUR') =>
-  `${new Intl.NumberFormat(getBrowserLocale(), {
+export const formatCurrency = (value: number | string, currency: string = 'EUR') => {
+  // Intl formats decimal strings without a binary floating-point conversion.
+  const format = new Intl.NumberFormat(getBrowserLocale(), {
     style: 'currency',
     currency,
-  }).format(number)}`;
+  }).format as (value: number | string) => string;
+  return format(value);
+};
 
 export const formatRelativeAmount = (number: number) =>
   `${Intl.NumberFormat('us').format(number).toString()}%`;

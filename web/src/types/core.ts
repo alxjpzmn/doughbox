@@ -247,8 +247,8 @@ export interface LinkedAssetInterest {
 	principal?: string;
 	currency: string;
 	amount_eur: string;
-	withholding_tax?: string;
-	withholding_tax_currency?: string;
+	withholding_tax?: string | null;
+	withholding_tax_currency?: string | null;
 	tax_treatment: TaxTreatment;
 	origin: InterestOrigin;
 }
@@ -355,6 +355,7 @@ export interface CustomAssetPortfolioSummary {
 	incomplete_asset_count: number;
 }
 
+/** Read model: an absent withholding amount is not a broker-reported zero. */
 export interface Dividend {
 	isin: string;
 	date: Date;
@@ -362,8 +363,8 @@ export interface Dividend {
 	broker: string;
 	currency: string;
 	amount_eur: string;
-	withholding_tax: string;
-	withholding_tax_currency: string;
+	withholding_tax?: string | null;
+	withholding_tax_currency?: string | null;
 }
 
 export interface EmptyRequest {
@@ -445,8 +446,8 @@ export interface InterestRecord {
 	principal?: string;
 	currency: string;
 	amount_eur: string;
-	withholding_tax?: string;
-	withholding_tax_currency?: string;
+	withholding_tax?: string | null;
+	withholding_tax_currency?: string | null;
 	tax_treatment: TaxTreatment;
 	origin: InterestOrigin;
 }
@@ -780,7 +781,7 @@ export interface TransactionTaxImpact {
 	impact_type: string;
 	taxable_amount: string;
 	/** Actual recorded withholding in EUR, where known; distinct from estimated treaty credit. */
-	recorded_withholding_tax?: string;
+	recorded_withholding_tax?: string | null;
 	/** Estimated creditable tax, not total tax withheld. */
 	withheld_tax: string;
 	tax_liability: string;

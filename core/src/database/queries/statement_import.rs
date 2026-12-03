@@ -1,4 +1,4 @@
-use tokio_postgres::{Client, Row};
+use tokio_postgres::{Client, Row, Transaction};
 
 use crate::{
     database::{
@@ -68,24 +68,26 @@ pub async fn enqueue(
     user_id: &UserId,
     db: &mut Client,
     files: &[StatementImportFile],
+    selected_account: Option<&str>,
 ) -> anyhow::Result<StatementImportsStatus> {
     let transaction = db.transaction().await?;
     if !auth::lock_user(user_id, &transaction).await?.fully_enrolled() {
         return Err(AuthError::Unauthenticated.into());
     }
-    for file in files {
-        if let Some(account_id) = &file.trading212_account_id {
-            if transaction.query_opt(
-                "SELECT id FROM t212_sync_account WHERE user_id = $1 AND id = $2 FOR KEY SHARE",
-                &[&user_id.as_str(), account_id],
-            ).await?.is_none() {
-                return Err(InvalidTrading212Account.into());
-            }
+    if let Some(account_id) = selected_account {
+        if transaction.query_opt(
+            "SELECT 1 FROM t212_sync_account WHERE user_id = $1 AND id = $2 FOR KEY SHARE",
+            &[&user_id.as_str(), &account_id],
+        ).await?.is_none() {
+            return Err(InvalidTrading212Account.into());
         }
     }
     let mut jobs = Vec::with_capacity(files.len());
     for file in files {
         let size_bytes = i64::try_from(file.contents.len())?;
+        // Only the blocking parser classifies CSV contents. Other brokers ignore this preference.
+        let csv_account = selected_account.filter(|_| file.filename.rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("csv")));
         let row = transaction
             .query_one(
                 "INSERT INTO statement_import_job (user_id, filename, size_bytes, contents, trading212_account_id)
@@ -93,7 +95,7 @@ pub async fn enqueue(
                  RETURNING id, filename, size_bytes, status, queued_at, started_at, finished_at, error,
                    NULL::text AS t212_batch_id, NULL::integer AS inserted_count,
                    NULL::integer AS matched_count, NULL::integer AS review_count, NULL::integer AS skipped_count",
-                &[&user_id.as_str(), &file.filename, &size_bytes, &file.contents, &file.trading212_account_id],
+                &[&user_id.as_str(), &file.filename, &size_bytes, &file.contents, &csv_account],
             )
             .await?;
         jobs.push(job_from_row(row)?);
@@ -136,8 +138,16 @@ pub(crate) async fn try_lock(db: &Client) -> anyhow::Result<bool> {
 /// API replica prevents recovery from ever reaching this update.
 pub(crate) async fn recover_interrupted_locked(db: &Client) -> anyhow::Result<()> {
     db.execute(
-        "UPDATE statement_import_job SET status = 'failed', finished_at = clock_timestamp(),
-         error = $1, contents = NULL WHERE status = 'running'",
+        "WITH interrupted AS (
+             SELECT j.id, EXISTS (SELECT 1 FROM t212_import_batch b
+                 WHERE b.user_id=j.user_id AND b.statement_job_id=j.id::text
+                   AND b.status IN ('applied', 'needs_review')) AS committed
+             FROM statement_import_job j WHERE j.status='running'
+         ) UPDATE statement_import_job j
+           SET status=CASE WHEN i.committed THEN 'succeeded' ELSE 'failed' END,
+               error=CASE WHEN i.committed THEN NULL ELSE $1::text END,
+               finished_at=clock_timestamp(), contents=NULL
+           FROM interrupted i WHERE j.id=i.id AND j.status='running'",
         &[&INTERRUPTED_ERROR],
     )
     .await?;
@@ -172,17 +182,36 @@ pub(crate) async fn claim_next_locked(db: &Client) -> anyhow::Result<Option<Clai
     }))
 }
 
+/// Persist queue completion in the same transaction as Trading 212 observations,
+/// review rows and ledger writes. A lost worker acknowledgement cannot undo them.
+pub(crate) async fn complete_claimed_batch(
+    user_id: &UserId, tx: &Transaction<'_>, batch_id: &str,
+) -> anyhow::Result<()> {
+    let updated = tx.execute("UPDATE statement_import_job j
+        SET status='succeeded', finished_at=clock_timestamp(), error=NULL, contents=NULL
+        FROM t212_import_batch b WHERE b.user_id=$1 AND b.id=$2
+          AND b.status IN ('applied','needs_review') AND b.user_id=j.user_id
+          AND b.statement_job_id=j.id::text AND j.status='running'",
+        &[&user_id.as_str(), &batch_id]).await?;
+    anyhow::ensure!(updated == 1, "Trading 212 statement claim was lost");
+    Ok(())
+}
+
 pub async fn finish_locked(user_id: &UserId, db: &Client, id: i64, error: Option<&str>) -> anyhow::Result<()> {
-    let changed = db
-        .execute(
-            "UPDATE statement_import_job
+    let done: bool = db.query_one(
+        "WITH finished AS (
+             UPDATE statement_import_job
              SET status = CASE WHEN $3::text IS NULL THEN 'succeeded' ELSE 'failed' END,
                  finished_at = clock_timestamp(), error = $3, contents = NULL
-             WHERE user_id = $1 AND id = $2 AND status = 'running'",
-            &[&user_id.as_str(), &id, &error],
-        )
-        .await?;
-    anyhow::ensure!(changed == 1, "Statement import was no longer running");
+             WHERE user_id = $1 AND id = $2 AND status = 'running' RETURNING id
+         ) SELECT EXISTS(SELECT 1 FROM finished) OR EXISTS(
+             SELECT 1 FROM statement_import_job j JOIN t212_import_batch b
+               ON b.user_id=j.user_id AND b.statement_job_id=j.id::text
+             WHERE j.user_id=$1 AND j.id=$2 AND j.status='succeeded'
+               AND b.status IN ('applied','needs_review'))",
+        &[&user_id.as_str(), &id, &error],
+    ).await?.get(0);
+    anyhow::ensure!(done, "Statement import was no longer running");
     prune(user_id, db).await
 }
 
@@ -222,7 +251,6 @@ mod tests {
         StatementImportFile {
             filename: filename.to_owned(),
             contents: b"date,amount\n".to_vec(),
-            trading212_account_id: None,
         }
     }
 
@@ -270,18 +298,16 @@ mod tests {
             &[&foreign_owner.as_str()],
         ).await.unwrap();
         for account_id in ["missing-account", "foreign-account"] {
-            let mut selected = file("selected.csv");
-            selected.trading212_account_id = Some(account_id.to_owned());
-            let error = enqueue(&user_id, &mut first, &[file("valid.csv"), selected]).await.unwrap_err();
+            let error = enqueue(&user_id, &mut first, &[file("valid.csv"), file("selected.csv")], Some(account_id)).await.unwrap_err();
             assert!(error.downcast_ref::<InvalidTrading212Account>().is_some());
             assert!(list(&user_id, &second).await.unwrap().jobs.is_empty());
         }
 
         // A rejected insert rolls back the whole batch, not just its final file.
-        let invalid = StatementImportFile { filename: "empty.csv".to_owned(), contents: vec![], trading212_account_id: None };
-        assert!(enqueue(&user_id, &mut first, &[file("valid.csv"), invalid]).await.is_err());
+        let invalid = StatementImportFile { filename: "empty.csv".to_owned(), contents: vec![] };
+        assert!(enqueue(&user_id, &mut first, &[file("valid.csv"), invalid], None).await.is_err());
         assert!(list(&user_id, &second).await.unwrap().jobs.is_empty());
-        let accepted = enqueue(&user_id, &mut first, &[file("one.CSV"), file("two.pdf"), file("three.csv")])
+        let accepted = enqueue(&user_id, &mut first, &[file("one.CSV"), file("two.pdf"), file("three.csv")], None)
             .await.unwrap();
         assert_eq!(accepted.jobs.len(), 3);
         assert!(accepted.jobs.iter().all(|job| job.status == StatementImportStatus::Queued));
@@ -328,11 +354,79 @@ mod tests {
         assert!(row.get::<_, Option<Vec<u8>>>(2).is_none());
         assert!(row.get::<_, Option<String>>(3).is_none());
 
+        exercise_committed_statement_claim(&user_id, &mut second).await;
         exercise_owned_queue(&user_id, &mut second).await;
         second.batch_execute(&format!("SET search_path TO public; DROP SCHEMA {schema} CASCADE"))
             .await.unwrap();
         drop(second);
         second_connection.await.unwrap().unwrap();
+    }
+
+    async fn exercise_committed_statement_claim(owner: &UserId, db: &mut Client) {
+        use crate::services::{
+            importers::trading212::{apply_trading212_batch, prepare_trading212_csv},
+            parsers::{parse_file_for_upload, StatementImportContext},
+            trading::sync::{T212ImportContext, T212ImportSource},
+        };
+        const ACCOUNT: &str = "statement-live";
+        db.execute("INSERT INTO t212_sync_account(user_id,id,broker_account_id,currency)
+            VALUES($1,$2,'statement-broker','EUR')", &[&owner.as_str(), &ACCOUNT]).await.unwrap();
+        let files = [
+            StatementImportFile {
+                filename: "history.CSV".into(),
+                contents: b"Action,Time,ISIN,No. of shares,Price / share,Currency (Price / share),Total,Currency (Total),ID,Currency conversion fee,Exchange rate\nInterest on cash,2026-01-01 12:00:00,,,,,7,EUR,statement-interest,0,1\n".to_vec(),
+            },
+            StatementImportFile {
+                filename: "lightyear.csv".into(),
+                contents: b"Date,Reference,Ticker,ISIN,Action,Shares,Price,Amount,Currency,FX,Fee,Net,Tax\n2026-01-01 12:00:00,transfer,,,Deposit,,,20,EUR,,,20,\n".to_vec(),
+            },
+            file("older-review.csv"),
+        ];
+        enqueue(owner, db, &files, Some(ACCOUNT)).await.unwrap();
+        let claim = claim_next_locked(db).await.unwrap().unwrap();
+        set_status(owner, db, "disabled").await;
+        let context = T212ImportContext {
+            source: T212ImportSource::StatementCsv, account_id: claim.trading212_account_id,
+            sync_run_id: None, statement_job_id: Some(claim.id.to_string()),
+        };
+        let prepare = || prepare_trading212_csv(owner, &claim.contents);
+        let different_account = T212ImportContext { account_id: None, ..context.clone() };
+        assert!(apply_trading212_batch(owner, db, prepare().await.unwrap(), &different_account).await.is_err());
+        let batch = apply_trading212_batch(owner, db, prepare().await.unwrap(), &context).await.unwrap();
+        assert_eq!(batch.inserted_count, 1);
+        let event = db.query_one("SELECT e.account_id,i.amount FROM t212_activity_event e
+            JOIN interest i ON i.user_id=e.user_id AND i.id=e.interest_id WHERE e.user_id=$1",
+            &[&owner.as_str()]).await.unwrap();
+        assert_eq!(event.get::<_, &str>(0), ACCOUNT);
+        assert_eq!(event.get::<_, rust_decimal::Decimal>(1), rust_decimal_macros::dec!(7));
+        // The parser committed but its worker saw a disconnect rather than the ACK.
+        finish_locked(owner, db, claim.id, Some(INTERRUPTED_ERROR)).await.unwrap();
+        recover_interrupted_locked(db).await.unwrap();
+        let completed = list(owner, db).await.unwrap().jobs.into_iter().find(|j| j.id == claim.id.to_string()).unwrap();
+        assert_eq!(completed.status, StatementImportStatus::Succeeded);
+        assert_eq!(completed.t212_batch_id.as_deref(), Some(batch.batch_id.as_str()));
+        assert!(completed.error.is_none());
+        assert!(claim_next_locked(db).await.unwrap().is_none());
+        set_status(owner, db, "active").await;
+
+        let other = claim_next_locked(db).await.unwrap().unwrap();
+        parse_file_for_upload(owner, &other.contents, std::path::Path::new(&other.filename),
+            &StatementImportContext { statement_job_id: Some(other.id.to_string()), trading212_account_id: other.trading212_account_id }).await.unwrap();
+        finish_locked(owner, db, other.id, None).await.unwrap();
+        let lightyear = list(owner, db).await.unwrap().jobs.into_iter().find(|j| j.id == other.id.to_string()).unwrap();
+        assert_eq!(lightyear.status, StatementImportStatus::Succeeded);
+        assert!(lightyear.t212_batch_id.is_none());
+
+        // Pre-atomic-completion workers could leave a durable review under a running job.
+        let old = claim_next_locked(db).await.unwrap().unwrap();
+        db.execute("INSERT INTO t212_import_batch(user_id,id,source,status,content_hash,statement_job_id,review_count)
+            VALUES($1,'old-review','statement_csv','needs_review','legacy-digest',$2,1)",
+            &[&owner.as_str(), &old.id.to_string()]).await.unwrap();
+        recover_interrupted_locked(db).await.unwrap();
+        let job = list(owner, db).await.unwrap().jobs.into_iter().find(|j| j.id == old.id.to_string()).unwrap();
+        assert_eq!(job.status, StatementImportStatus::Succeeded);
+        assert_eq!(job.review_count, Some(1));
+        assert_eq!(job.t212_batch_id.as_deref(), Some("old-review"));
     }
 
     async fn set_status(user_id: &UserId, db: &Client, status: &str) {
@@ -362,11 +456,11 @@ mod tests {
 
     async fn exercise_owned_queue(user_id: &UserId, db: &mut Client) {
         let other_id = active_owner(db, "statement-bob").await;
-        let first = enqueue(user_id, db, &[file("alice-first.csv")]).await.unwrap().jobs.remove(0);
-        let mut other_batch = enqueue(&other_id, db, &[file("bob.csv"), file("bob-pending.csv")]).await.unwrap().jobs;
+        let first = enqueue(user_id, db, &[file("alice-first.csv")], None).await.unwrap().jobs.remove(0);
+        let mut other_batch = enqueue(&other_id, db, &[file("bob.csv"), file("bob-pending.csv")], None).await.unwrap().jobs;
         let other = other_batch.remove(0);
         let pending = other_batch.remove(0);
-        let last = enqueue(user_id, db, &[file("alice-last.csv")]).await.unwrap().jobs.remove(0);
+        let last = enqueue(user_id, db, &[file("alice-last.csv")], None).await.unwrap().jobs.remove(0);
         let alice_jobs = list(user_id, db).await.unwrap().jobs;
         assert!(alice_jobs.iter().any(|job| job.id == first.id));
         assert!(alice_jobs.iter().any(|job| job.id == last.id));
@@ -385,14 +479,14 @@ mod tests {
         assert_eq!(list(&other_id, db).await.unwrap().jobs.iter()
             .find(|job| job.id == other.id).unwrap().status, StatementImportStatus::Running);
         set_status(&other_id, db, "disabled").await;
-        assert!(enqueue(user_id, db, &[file("denied.csv")]).await.is_err());
-        assert!(enqueue(&other_id, db, &[file("denied.csv")]).await.is_err());
+        assert!(enqueue(user_id, db, &[file("denied.csv")], None).await.is_err());
+        assert!(enqueue(&other_id, db, &[file("denied.csv")], None).await.is_err());
         // Once claimed, a disable does not abandon or reassign parser writes.
         finish_locked(&claimed.user_id, db, claimed.id, None).await.unwrap();
         assert!(claim_next_locked(db).await.unwrap().is_none());
 
         set_status(&other_id, db, "pending").await;
-        assert!(enqueue(&other_id, db, &[file("unenrolled.csv")]).await.is_err());
+        assert!(enqueue(&other_id, db, &[file("unenrolled.csv")], None).await.is_err());
         set_status(user_id, db, "active").await;
         let claimed = claim_next_locked(db).await.unwrap().unwrap();
         assert_eq!(claimed.user_id, *user_id);
@@ -411,8 +505,8 @@ mod tests {
 
         // Model interrupted work plus queued files for both users, then
         // interleave more than 100 terminal uploads per owner.
-        let alice = enqueue(user_id, db, &[file("alice-running.csv"), file("alice-queued.csv")]).await.unwrap();
-        let bob = enqueue(&other_id, db, &[file("bob-running.csv"), file("bob-queued.csv")]).await.unwrap();
+        let alice = enqueue(user_id, db, &[file("alice-running.csv"), file("alice-queued.csv")], None).await.unwrap();
+        let bob = enqueue(&other_id, db, &[file("bob-running.csv"), file("bob-queued.csv")], None).await.unwrap();
         for (owner, jobs) in [(user_id, &alice.jobs), (&other_id, &bob.jobs)] {
             let id = jobs[0].id.parse::<i64>().unwrap();
             db.execute(

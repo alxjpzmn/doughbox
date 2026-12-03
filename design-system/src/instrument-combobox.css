@@ -1,0 +1,34 @@
+.ds-instrument-anchor, .ds-instrument-panel { --touch-floor: var(--ds-control-touch-min); min-inline-size: 0; }
+.ds-instrument-panel {
+  display: flex; flex-direction: column;
+  z-index: 62; inline-size: var(--radix-popover-trigger-width);
+  max-inline-size: var(--radix-popover-content-available-width);
+  max-block-size: min(22rem, var(--radix-popover-content-available-height));
+  overflow: auto; overscroll-behavior: contain; padding: 4px;
+  border: 1px solid var(--ds-border-muted); border-radius: var(--ds-radius-md);
+  background: var(--ds-background); color: var(--ds-foreground); box-shadow: 0 5px 24px var(--ds-surface-shadow);
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.ds-instrument-list { min-block-size: 0; overflow: auto; overscroll-behavior: contain; list-style: none; padding: 0; }
+.ds-instrument-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-block-size: 44px; padding: 8px 12px; border-radius: var(--ds-radius-rounded); font: var(--ds-type-body-medium);
+}
+.ds-instrument-option-copy { display: grid; gap: 2px; min-inline-size: 0; overflow-wrap: anywhere; }
+.ds-instrument-context, .ds-instrument-message { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-instrument-option[aria-selected='true'] > svg { color: var(--ds-text-action); }
+.ds-instrument-option[data-active] { background: var(--ds-background-tertiary); outline: 2px solid var(--ds-ring); outline-offset: -2px; }
+.ds-instrument-option[aria-disabled='true'] { color: var(--ds-text-muted); cursor: not-allowed; }
+@media (hover: hover) {
+  .ds-instrument-option:not([aria-disabled='true']):hover { background: var(--ds-background-tertiary); }
+}
+.ds-instrument-option:not([aria-disabled='true']):active { background: var(--ds-action-tint-secondary-pressed); }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-instrument-panel[data-state='open'] { animation: ds-popover-in 100ms ease-out; }
+}
+.ds-instrument-message { display: grid; justify-items: start; align-content: center; min-block-size: 44px; gap: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
+.ds-instrument-message[data-error] > p { color: var(--ds-text-danger); }
+@media (forced-colors: active) {
+  .ds-instrument-option[data-active] { outline-color: Highlight; }
+  .ds-instrument-option[aria-disabled='true'] { color: GrayText; }
+}

@@ -73,14 +73,20 @@ pub async fn insert_with_id(
     Ok(inserted == 1)
 }
 
+/// Shared by the income list and asset detail: a missing broker value has no currency
+/// or amount. Rows without Trading 212 provenance retain their stored values.
+pub(super) const SELECT_INTEREST: &str =
+    "SELECT i.id, i.asset_id, i.date, i.amount, i.broker, i.principal, i.currency, i.amount_eur, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN i.withholding_tax END AS withholding_tax, \
+     CASE WHEN provenance.withholding_tax_reported IS NOT FALSE THEN i.withholding_tax_currency END AS withholding_tax_currency, \
+     i.tax_treatment, i.origin FROM interest i LEFT JOIN t212_activity_event provenance \
+       ON provenance.user_id = i.user_id AND provenance.interest_id = i.id \
+     WHERE i.user_id = $1";
+
 pub async fn get_interest(user_id: &crate::database::models::auth::UserId, filter: QueryFilter) -> anyhow::Result<Vec<InterestRecord>> {
     let client = db_client().await?;
 
-    let mut statement = String::from(
-        "SELECT id, asset_id, date, amount, broker, principal, currency, amount_eur, \
-         withholding_tax, withholding_tax_currency, tax_treatment, origin \
-         FROM interest WHERE user_id = $1",
-    );
+    let mut statement = String::from(SELECT_INTEREST);
     let owner = user_id.as_str();
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&owner];
     super::append_common_filters(&mut statement, &mut params, &filter);

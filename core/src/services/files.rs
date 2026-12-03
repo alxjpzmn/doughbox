@@ -155,27 +155,25 @@ fn files_identical(source: &Path, destination: &Path) -> anyhow::Result<bool> {
     }
 }
 
-fn migrate_legacy_directory(root: &Path, user_id: &UserId) -> anyhow::Result<()> {
-    let legacy = root.join("output");
-    let entries = match fs::read_dir(&legacy) {
+fn move_reports(source_dir: &Path, destination: &Path) -> anyhow::Result<()> {
+    let entries = match fs::read_dir(source_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let destination = user_output_dir_in(root, user_id);
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
         if !name.to_str().is_some_and(recognized_legacy_file) { continue; }
-        anyhow::ensure!(entry.file_type()?.is_file(), "Legacy report must be a regular file");
-        fs::create_dir_all(&destination)?;
+        anyhow::ensure!(entry.file_type()?.is_file(), "Saved report must be a regular file");
+        fs::create_dir_all(destination)?;
         let source = entry.path();
         let target = destination.join(&name);
         match fs::symlink_metadata(&target) {
             Ok(metadata) => {
                 anyhow::ensure!(
                     metadata.file_type().is_file() && files_identical(&source, &target)?,
-                    "Legacy report conflicts with an existing user report; neither file was overwritten"
+                    "Saved report conflicts with its destination; neither file was overwritten"
                 );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -187,6 +185,24 @@ fn migrate_legacy_directory(root: &Path, user_id: &UserId) -> anyhow::Result<()>
         }
         fs::remove_file(source)?;
     }
+    Ok(())
+}
+
+fn migrate_legacy_directory(root: &Path, user_id: &UserId) -> anyhow::Result<()> {
+    move_reports(&root.join("output"), &user_output_dir_in(root, user_id))
+}
+
+// SQL cannot repair previously exported reports. Archive (never overwrite or
+// delete) all potentially mixed exports once, before serving this owner's data.
+async fn archive_practice_reports(client: &mut Client, root: &Path) -> anyhow::Result<()> {
+    let tx = client.transaction().await?;
+    for row in tx.query("SELECT user_id FROM t212_practice_report_archive WHERE NOT archived ORDER BY user_id FOR UPDATE", &[]).await? {
+        let user = UserId::from_database(row.get("user_id"));
+        let dir = user_output_dir_in(root, &user);
+        tokio::task::spawn_blocking(move || move_reports(&dir, &dir.join("before-practice-isolation"))).await??;
+        tx.execute("UPDATE t212_practice_report_archive SET archived=true WHERE user_id=$1", &[&user.as_str()]).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -211,7 +227,10 @@ async fn migrate_legacy_files_in(client: &mut Client, root: &Path) -> anyhow::Re
 /// Run after migrations and before serving reports or starting private workers.
 /// All API replicas must mount the same DOUGHBOX_DATA_DIR.
 pub async fn migrate_legacy_files() -> anyhow::Result<()> {
-    migrate_legacy_files_in(&mut db_client().await?, &data_dir()).await
+    let mut db = db_client().await?;
+    let root = data_dir();
+    migrate_legacy_files_in(&mut db, &root).await?;
+    archive_practice_reports(&mut db, &root).await
 }
 
 pub fn detect_file_format(file: &[u8], file_path: &Path) -> ImportFileFormat {
@@ -239,6 +258,36 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("doughbox_files_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires a dedicated TEST_POSTGRES_URL"]
+    async fn trading212_practice_archive_preserves_files_and_skips_regenerated_reports() {
+        use crate::services::auth::tests::{cleanup, test_database_at};
+        let (mut db, schema) = test_database_at(refinery::Target::Latest).await;
+        let user = crate::database::queries::auth::legacy_owner(&db).await.unwrap();
+        db.execute("INSERT INTO t212_practice_report_archive(user_id) VALUES($1)", &[&user.as_str()]).await.unwrap();
+        let root = temporary_directory();
+        let dir = user_output_dir_in(&root, &user);
+        let other = user_output_dir_in(&root, &UserId::new());
+        fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(other.join("performance.json"), "other").unwrap();
+        fs::write(dir.join("performance.json"), "mixed performance").unwrap();
+        fs::write(dir.join("taxation_detailed_from_2024-01-01_until_all.json"), "mixed tax").unwrap();
+        fs::write(dir.join("notes.json"), "personal notes").unwrap();
+        archive_practice_reports(&mut db, &root).await.unwrap();
+        let archive = dir.join("before-practice-isolation");
+        assert_eq!(fs::read(archive.join("performance.json")).unwrap(), b"mixed performance");
+        assert_eq!(fs::read(archive.join("taxation_detailed_from_2024-01-01_until_all.json")).unwrap(), b"mixed tax");
+        assert!(!dir.join("performance.json").exists());
+        assert_eq!(fs::read(dir.join("notes.json")).unwrap(), b"personal notes");
+        assert_eq!(fs::read(other.join("performance.json")).unwrap(), b"other");
+        fs::write(dir.join("performance.json"), "real performance").unwrap();
+        archive_practice_reports(&mut db, &root).await.unwrap();
+        assert_eq!(fs::read(dir.join("performance.json")).unwrap(), b"real performance");
+        fs::remove_dir_all(root).unwrap();
+        cleanup(db, &schema).await;
     }
 
     #[test]
