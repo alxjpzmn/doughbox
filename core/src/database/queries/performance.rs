@@ -31,7 +31,7 @@ pub async fn get_performance_signals(user_id: &crate::database::models::auth::Us
 
     let statement: String =
         "SELECT DISTINCT ON (date_trunc('day', date)) date, total_value, total_invested, gross_invested, components::text
-    FROM performance WHERE user_id = $1
+    FROM portfolio_performance WHERE user_id = $1
     ORDER BY date_trunc('day', date), date DESC;"
             .to_string();
 
@@ -44,15 +44,15 @@ pub async fn get_latest_performance_signal(user_id: &crate::database::models::au
     let client = db_client().await?;
 
     let statement = "SELECT date, total_value, total_invested, gross_invested, components::text
-                     FROM performance WHERE user_id = $1
+                     FROM portfolio_performance WHERE user_id = $1
                      ORDER BY date DESC
                      LIMIT 1;";
 
-    Ok(client
+    client
         .query_opt(statement, &[&user_id.as_str()])
         .await?
         .map(signal_from_row)
-        .transpose()?)
+        .transpose()
 }
 
 fn signal_from_row(row: tokio_postgres::Row) -> anyhow::Result<PerformanceSignal> {

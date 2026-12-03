@@ -122,6 +122,7 @@ pub struct TransactionTaxImpact {
     pub impact_type: String,
     pub taxable_amount: Decimal,
     /// Actual recorded withholding in EUR, where known; distinct from estimated treaty credit.
+    #[typeshare(typescript(type = "string | null"))]
     pub recorded_withholding_tax: Option<Decimal>,
     /// Estimated creditable tax, not total tax withheld.
     pub withheld_tax: Decimal,

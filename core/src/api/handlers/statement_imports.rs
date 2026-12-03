@@ -87,8 +87,8 @@ async fn read_upload(payload: Result<Multipart, MultipartRejection>) -> Result<(
                     value.extend_from_slice(&chunk);
                 }
                 let value = String::from_utf8(value).map_err(|_| invalid_upload("trading212_account_id must be UTF-8 text"))?;
-                if value.trim().is_empty() {
-                    return Err(invalid_upload("trading212_account_id must not be blank"));
+                if value.trim().is_empty() || value.contains('\0') {
+                    return Err(invalid_upload("trading212_account_id must be nonblank text without NUL characters"));
                 }
                 trading212_account_id = Some(value);
                 continue;
@@ -110,22 +110,10 @@ async fn read_upload(payload: Result<Multipart, MultipartRejection>) -> Result<(
         if contents.is_empty() {
             return Err(invalid_upload("Statement files must not be empty"));
         }
-        files.push(StatementImportFile { filename, contents, trading212_account_id: None });
+        files.push(StatementImportFile { filename, contents });
     }
     if files.is_empty() {
         return Err(invalid_upload("Select at least one PDF or CSV file"));
-    }
-    if let Some(account_id) = &trading212_account_id {
-        for file in &mut files {
-            if file.filename.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("csv")) {
-                let mut reader = csv::ReaderBuilder::new().from_reader(file.contents.as_slice());
-                if let Ok(header) = reader.headers() {
-                    if matches!(crate::services::parsers::detect_broker_from_csv_header(header), Ok(Some(crate::services::parsers::Broker::Trading212))) {
-                        file.trading212_account_id = Some(account_id.clone());
-                    }
-                }
-            }
-        }
     }
     Ok((files, trading212_account_id))
 }
@@ -133,7 +121,7 @@ async fn read_upload(payload: Result<Multipart, MultipartRejection>) -> Result<(
 #[utoipa::path(
     get, path = "/api/statement-imports", tag = "portfolio",
     responses(
-        (status = 200, description = "Your queued/running uploads and 100 latest completed uploads, newest id first. Uploads continue without an open browser. Interrupted imports fail and may have partially imported records.", body = StatementImportsStatus),
+        (status = 200, description = "Your queued/running uploads and 100 latest completed uploads, newest id first. Committed Trading 212 batches survive interruptions. Other interrupted imports fail and may have partially imported records.", body = StatementImportsStatus),
         (status = 401, description = "Unauthorized"),
         (status = 500, description = "Could not read statement import status", body = ErrorResponse)
     ),
@@ -166,14 +154,7 @@ pub async fn upload_statement_imports(
     payload: Result<Multipart, MultipartRejection>,
 ) -> Result<impl IntoResponse, ErrorResponse> {
     let (files, selected_account) = read_upload(payload).await?;
-    if let Some(account) = selected_account {
-        let db = crate::database::db_client().await.map_err(|_| internal_error("StatementImportQueueError", "Could not validate statement account"))?;
-        if db.query_opt("SELECT 1 FROM t212_sync_account WHERE user_id=$1 AND id=$2",
-            &[&current.id.as_str(), &account]).await.map_err(|_| internal_error("StatementImportQueueError", "Could not validate statement account"))?.is_none() {
-            return Err(ErrorResponse::new(StatusCode::NOT_FOUND, "Trading212AccountNotFound", "Trading 212 account not found; no files were accepted", None));
-        }
-    }
-    let accepted = statement_imports::enqueue(&current.id, &files).await.map_err(|error| {
+    let accepted = statement_imports::enqueue(&current.id, &files, selected_account.as_deref()).await.map_err(|error| {
         if let Some(auth) = error.downcast_ref::<crate::services::auth::AuthError>() {
             ErrorResponse::new(auth.status(), auth.code(), auth.message(), None)
         } else if error.downcast_ref::<crate::database::queries::statement_import::InvalidTrading212Account>().is_some() {
@@ -234,6 +215,7 @@ mod tests {
             format!("{}{}--upload--\r\n", part("trading212_account_id", None, "a"), part("trading212_account_id", None, "b")),
             format!("{}--upload--\r\n", part("trading212_account_id", None, &"a".repeat(129))),
             format!("{}--upload--\r\n", part("trading212_account_id", None, "")),
+            format!("{}{}--upload--\r\n", part("trading212_account_id", None, "bad\0id"), part("files", Some("valid.csv"), "data")),
             format!("{}{}--upload--\r\n", part("files", Some("good.csv"), "valid"), part("files", Some("bad.txt"), "bad")),
             format!("{}--upload--\r\n", part("files", Some("report.csv"), "x").repeat(MAX_FILES + 1)),
             "--upload\r\nmalformed".to_owned(),
@@ -260,9 +242,10 @@ mod tests {
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"], "StatementUploadTooLarge");
     }
     #[tokio::test]
-    async fn statement_upload_account_is_applied_only_to_detected_trading212_csvs() {
-        async fn contexts(payload: Result<Multipart, MultipartRejection>) -> Result<Json<Vec<Option<String>>>, ErrorResponse> {
-            Ok(Json(read_upload(payload).await?.0.into_iter().map(|file| file.trading212_account_id).collect()))
+    async fn statement_upload_preserves_batch_account_regardless_of_multipart_order() {
+        async fn contexts(payload: Result<Multipart, MultipartRejection>) -> Result<Json<(usize, Option<String>)>, ErrorResponse> {
+            let (files, account) = read_upload(payload).await?;
+            Ok(Json((files.len(), account)))
         }
         for account_first in [true, false] {
             let account = part("trading212_account_id", None, "owned-account");
@@ -275,8 +258,7 @@ mod tests {
                     .body(Body::from(body)).unwrap()).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
             let body = to_bytes(response.into_body(), 1024).await.unwrap();
-            assert_eq!(serde_json::from_slice::<Vec<Option<String>>>(&body).unwrap(),
-                vec![Some("owned-account".to_owned()), None, None]);
+            assert_eq!(serde_json::from_slice::<(usize, String)>(&body).unwrap(), (3, "owned-account".to_owned()));
         }
     }
 }

@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use tokio_postgres::Row;
 
 use crate::database::models::auth::UserId;
+use super::interest::SELECT_INTEREST;
 
 use crate::database::{
     db_client,
@@ -524,7 +525,7 @@ Ok(client
 pub async fn get_interest_by_id(user_id: &UserId, interest_id: &str) -> anyhow::Result<Option<LinkedAssetInterest>> { let client = db_client().await?;
 let row = client
     .query_opt(
-        &format!("SELECT {INTEREST_COLUMNS} FROM interest WHERE user_id = $1 AND id = $2"),
+        &format!("{SELECT_INTEREST} AND i.id = $2"),
         &[&user_id.as_str(), &interest_id],
     )
     .await?;
@@ -537,16 +538,14 @@ let (statement, params): (String, Vec<&(dyn tokio_postgres::types::ToSql + Sync)
     if let Some(ref as_of) = as_of {
         (
             format!(
-                "SELECT {INTEREST_COLUMNS} FROM interest \
-                 WHERE user_id = $1 AND asset_id = $2 AND date <= $3 ORDER BY date, id"
+                "{SELECT_INTEREST} AND i.asset_id = $2 AND i.date <= $3 ORDER BY i.date, i.id"
             ),
             vec![&owner, &asset_id, as_of],
         )
     } else {
         (
             format!(
-                "SELECT {INTEREST_COLUMNS} FROM interest \
-                 WHERE user_id = $1 AND asset_id = $2 ORDER BY date, id"
+                "{SELECT_INTEREST} AND i.asset_id = $2 ORDER BY i.date, i.id"
             ),
             vec![&owner, &asset_id],
         )

@@ -253,8 +253,7 @@ async fn rejected_mutations(
         .service
         .revoke_api_token(actor, source, id)
         .await
-        .err()
-        .expect("revocation must reject stale authority");
+        .expect_err("revocation must reject stale authority");
     assert_eq!(error.code(), code);
 }
 

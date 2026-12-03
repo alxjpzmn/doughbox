@@ -4,13 +4,7 @@ import { ArrowClockwiseIcon, CheckCircleIcon, CircleDashedIcon, XCircleIcon, Spi
 import { BASE_URL, fetcher, sendMutateRequest } from '@/lib/http';
 import useAuth from '@/hooks/useAuth';
 import { Role } from '@/types/core';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Button, Card, Disclosure, Field, Heading, InlineAlert, MetadataList, Select, Skeleton, StatusBadge, Switch } from '@doughbox/design-system';
 
 interface DataImportStatus {
   source: string;
@@ -39,11 +33,9 @@ interface ScheduleSettings {
   frequency: ScheduleFrequency;
 }
 
-const scheduleFrequencies: Record<ScheduleFrequency, string> = {
-  daily: 'Daily',
-  weekly: 'Weekly',
-  monthly: 'Monthly',
-};
+const frequencyOptions = [
+  { value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' },
+];
 
 const importsUrl = `${BASE_URL}/data-imports`;
 const sources: { source: ImportSource; name: string; description: string }[] = [
@@ -70,13 +62,13 @@ const completionIdentity = (status: DataImportStatus) =>
 const importState = (status: string) => {
   switch (status) {
     case 'running':
-      return { label: 'Importing', Icon: SpinnerGapIcon, color: 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100' };
+      return { label: 'Importing', Icon: SpinnerGapIcon, tone: 'running' } as const;
     case 'succeeded':
-      return { label: 'Import succeeded', Icon: CheckCircleIcon, color: 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900 dark:text-green-100' };
+      return { label: 'Import succeeded', Icon: CheckCircleIcon, tone: 'success' } as const;
     case 'failed':
-      return { label: 'Import failed', Icon: XCircleIcon, color: 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100' };
+      return { label: 'Import failed', Icon: XCircleIcon, tone: 'danger' } as const;
     default:
-      return { label: 'Not run', Icon: CircleDashedIcon, color: 'bg-muted text-muted-foreground' };
+      return { label: 'Not run', Icon: CircleDashedIcon, tone: 'neutral' } as const;
   }
 };
 
@@ -115,7 +107,7 @@ const SchedulerControls = ({ source, name, status, stale, onSave }: {
       <p className="text-xs text-muted-foreground">
         {status ? status.schedule_enabled ? `Automatically scheduled (${status.schedule_frequency})` : 'Manual refresh only' : 'Schedule unavailable'}
       </p>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => {
+      <Button variant="outline" tone="secondary" size="sm" disabled={disabled} onClick={() => {
         if (!status) return;
         setDraft({ enabled: status.schedule_enabled, frequency: status.schedule_frequency });
         setFailure(null);
@@ -125,30 +117,21 @@ const SchedulerControls = ({ source, name, status, stale, onSave }: {
 
   return (
     <form onSubmit={save} aria-label={`${name} scheduler settings`} className="mt-3 space-y-4 rounded-lg border p-3">
-      <div className="flex items-center gap-3">
-        <Switch id={`${source}-scheduler-enabled`} checked={draft.enabled} disabled={disabled}
-          onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
-        <Label htmlFor={`${source}-scheduler-enabled`}>Automatic refresh</Label>
-      </div>
-      <div className="max-w-56 space-y-2">
-        <Label htmlFor={`${source}-scheduler-frequency`}>Frequency</Label>
-        <Select value={draft.frequency} disabled={disabled} onValueChange={frequency => {
+      <Switch label="Automatic refresh" checked={draft.enabled} disabled={disabled}
+        onChange={event => setDraft({ ...draft, enabled: event.currentTarget.checked })} />
+      <Field label="Frequency">
+        <Select options={frequencyOptions} value={draft.frequency} disabled={disabled} onValueChange={frequency => {
           if (frequency === 'daily' || frequency === 'weekly' || frequency === 'monthly') setDraft({ ...draft, frequency });
-        }}>
-          <SelectTrigger id={`${source}-scheduler-frequency`}><SelectValue>{scheduleFrequencies[draft.frequency]}</SelectValue></SelectTrigger>
-          <SelectContent>
-            {Object.entries(scheduleFrequencies).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
+        }} />
+      </Field>
       <p className="text-xs text-muted-foreground">
         Settings persist across restarts. Enabling or changing an enabled schedule makes it due on the next scheduler check, within a minute.
         Monthly schedules use calendar months in UTC. Pausing does not cancel a running import.
       </p>
-      {failure && <p role="alert" className="break-words text-xs text-red-700 dark:text-red-300">Could not save schedule: {failure}</p>}
+      {failure && <InlineAlert title="Could not save schedule" tone="danger" live="assertive">{failure}</InlineAlert>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={disabled}>{saving ? 'Saving schedule…' : 'Save schedule'}</Button>
-        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => {
+        <Button type="submit" size="sm" busy={saving} busyLabel="Saving schedule…" disabled={disabled}>Save schedule</Button>
+        <Button size="sm" variant="outline" tone="secondary" disabled={saving} onClick={() => {
           setDraft(null);
           setFailure(null);
         }}>Cancel</Button>
@@ -172,7 +155,7 @@ const ImportSourceCard = ({ source, name, description, status, stale, onImport, 
   const run = status ? JSON.stringify([
     status.available, status.status, status.started_at, status.finished_at, status.last_error,
   ]) : '';
-  const { label, Icon, color } = importState(pending ? 'running' : status?.status ?? 'never_run');
+  const { label, Icon, tone } = importState(pending ? 'running' : status?.status ?? 'never_run');
   const running = status?.status === 'running';
   const active = running || status?.status === 'queued';
 
@@ -192,64 +175,40 @@ const ImportSourceCard = ({ source, name, description, status, stale, onImport, 
   };
 
   return (
-    <article className="min-w-0 rounded-lg border bg-muted/20 p-3" aria-labelledby={`${source}-import-title`}>
-      <h3 id={`${source}-import-title`} className="font-semibold">{name}</h3>
-      <p className="mb-3 text-xs text-muted-foreground">{description}</p>
-      {status && <span role="status" aria-label={`${name}: ${pending ? 'Starting import' : label}`}>
-        <Badge variant="outline" className={color}>
-          <Icon aria-hidden="true" className={running || pending ? 'motion-safe:animate-spin' : undefined} />
+    <article className="min-w-0 space-y-3 rounded-lg bg-background p-4" aria-labelledby={`${source}-import-title`}>
+      <Heading level={3} id={`${source}-import-title`}>{name}</Heading>
+      <p className="text-xs text-muted-foreground">{description}</p>
+      {status && <div role="status" aria-label={`${name}: ${pending ? 'Starting import' : label}`}>
+        <StatusBadge tone={tone} icon={<Icon className={running || pending ? 'motion-safe:animate-spin' : undefined} />}>
           {pending ? 'Starting import…' : label}
-        </Badge>
-      </span>}
+        </StatusBadge>
+      </div>}
       {status && <>
-          <dl className="mt-3 space-y-3 text-xs">
-            {status.schedule_enabled && <div>
-              <dt className="text-muted-foreground">Next scheduled import</dt>
-              <dd className="mt-1 break-words">{status.next_refresh_at ? timestamp(status.next_refresh_at) : 'Awaiting scheduler'}</dd>
-            </div>}
-            <div>
-              <dt className="text-muted-foreground">Last successful import</dt>
-              <dd className="mt-1 break-words">{timestamp(status.last_success_at)}</dd>
-            </div>
-            {status.started_at && <div>
-              <dt className="text-muted-foreground">Latest import started</dt>
-              <dd className="mt-1 break-words">{timestamp(status.started_at)}</dd>
-            </div>}
-            {!running && !pending && status.finished_at && <div>
-              <dt className="text-muted-foreground">Latest import finished</dt>
-              <dd className="mt-1 break-words">{timestamp(status.finished_at)}</dd>
-            </div>}
-            <div>
-              <dt className="text-muted-foreground">Stored {source === 'polygon' ? 'stock-split' : 'exchange-rate'} rows</dt>
-              <dd className="mt-1 tabular-nums">{status.record_count.toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Latest stored record</dt>
-              <dd className="mt-1">{status.latest_record_date ?? 'No stored records'}</dd>
-            </div>
-          </dl>
+          <MetadataList rows={[
+            ...(status.schedule_enabled ? [{ id: 'next', term: 'Next scheduled import', value: status.next_refresh_at ? timestamp(status.next_refresh_at) : 'Awaiting scheduler' }] : []),
+            { id: 'success', term: 'Last successful import', value: timestamp(status.last_success_at) },
+            ...(status.started_at ? [{ id: 'start', term: 'Latest import started', value: timestamp(status.started_at) }] : []),
+            ...(!running && !pending && status.finished_at ? [{ id: 'finish', term: 'Latest import finished', value: timestamp(status.finished_at) }] : []),
+            { id: 'rows', term: `Stored ${source === 'polygon' ? 'stock-split' : 'exchange-rate'} rows`, value: status.record_count.toLocaleString() },
+            { id: 'latest', term: 'Latest stored record', value: status.latest_record_date ?? 'No stored records' },
+          ]} />
           {!status.available && <p role="note" className="mt-3 break-words text-xs text-muted-foreground">
             {status.unavailable_reason ?? 'This import is unavailable. Check the server configuration; status updates automatically.'}
             {' '}You can configure its schedule, but imports will not run until the provider is configured and available.
           </p>}
-          {status.status === 'failed' && !pending && <details className="mt-3 text-xs">
-            <summary className="cursor-pointer font-medium text-red-700 dark:text-red-300">Last recorded error</summary>
-            <p className="mt-2 break-words text-muted-foreground">
-              {status.last_error ?? 'The latest import failed. Try Refresh now again.'}
-            </p>
-          </details>}
+          {status.status === 'failed' && !pending && <Disclosure label="Last recorded error">
+            <p className="break-words text-sm text-muted-foreground">{status.last_error ?? 'The latest import failed. Try Refresh now again.'}</p>
+          </Disclosure>}
       </>}
-      {!status && <p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-300">This source’s status is missing. Controls will become available when automatic status updates load it.</p>}
-      {failure?.run === run && <p role="alert" className="mt-3 break-words text-xs text-red-700 dark:text-red-300">Could not start import: {failure.message}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm"
-          disabled={!status?.available || pending || active || stale}
-          aria-label={`Refresh ${name} now`}
-          onClick={() => void startImport()}>
-          <ArrowClockwiseIcon aria-hidden="true" />
-          Refresh now
-        </Button>
-      </div>
+      {!status && <InlineAlert title="Source status missing" tone="warning" live="assertive">
+        Controls will become available when automatic status updates load it.
+      </InlineAlert>}
+      {failure?.run === run && <InlineAlert title="Could not start import" tone="danger" live="assertive">{failure.message}</InlineAlert>}
+      <Button variant="outline" tone="secondary" size="sm" busy={pending} busyLabel="Starting import…"
+        disabled={!status?.available || active || stale} aria-label={`Refresh ${name} now`}
+        startIcon={<ArrowClockwiseIcon />} onClick={() => void startImport()}>
+        Refresh now
+      </Button>
       <SchedulerControls source={source} name={name} status={status} stale={stale} onSave={onSaveSchedule} />
     </article>
   );
@@ -313,18 +272,20 @@ const AdminDataImportStatusPanel = () => {
   };
 
   return (
-    <Card aria-label="Reference data imports">
-      <CardHeader>
-        <CardTitle>Reference data</CardTitle>
-        <CardDescription>Schedule or manually refresh shared stock splits and exchange rates for the instance.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <Card aria-label="Reference data imports" className="space-y-3">
+      <header className="space-y-2">
+        <Heading>Reference data</Heading>
+        <p className="text-muted-foreground">Schedule or manually refresh shared stock splits and exchange rates for the instance.</p>
+      </header>
+      <div className="space-y-3">
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <ArrowClockwiseIcon aria-hidden="true" />
           Status updates automatically · every minute, or every 2 seconds during imports
         </p>
-        {error && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{data ? 'Import status could not be refreshed. Last loaded results are shown; refresh and schedule controls are paused while automatic updates reconnect. ' : 'Import status could not be loaded. Retrying automatically. '}{errorMessage(error)}</p>}
-        {refreshError && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{refreshError}</p>}
+        {error && <InlineAlert title="Import status unavailable" tone="warning" live="assertive">
+          {data ? 'Import status could not be refreshed. Last loaded results are shown; refresh and schedule controls are paused while automatic updates reconnect. ' : 'Import status could not be loaded. Retrying automatically. '}{errorMessage(error)}
+        </InlineAlert>}
+        {refreshError && <InlineAlert title="Could not refresh related data" tone="danger" live="assertive">{refreshError}</InlineAlert>}
         {isLoading && !data && <div role="status" aria-label="Loading reference data import status" className="grid gap-3 sm:grid-cols-2">
           {sources.map(source => <div key={source.source} className="min-w-0 space-y-3 rounded-lg border bg-muted/20 p-3">
             <Skeleton className="h-5 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-8 w-1/2" />
@@ -338,7 +299,7 @@ const AdminDataImportStatusPanel = () => {
           Status persists across restarts and tracks scheduled imports and imports started here or through the API, not CLI housekeeping or implicit exchange-rate fetches.
           Stored counts include all imports. Refreshing reference data does not change price-feed schedules.
         </p>
-      </CardContent>
+      </div>
     </Card>
   );
 };

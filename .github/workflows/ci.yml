@@ -51,3 +51,5 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm web typecheck
+      - run: pnpm --filter @doughbox/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @doughbox/web test

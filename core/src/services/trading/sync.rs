@@ -108,6 +108,9 @@ pub struct T212SyncStatus {
     pub available: bool,
     pub unavailable_reason: Option<String>,
     pub current_account_id: Option<String>,
+    pub connection_generation: Option<String>,
+    /// Owner-wide committed observations, including manual batches outside the recent runs.
+    pub ledger_effects: String,
     pub accounts: Vec<T212SyncAccount>,
     pub runs: Vec<T212SyncRun>,
     pub review_batches: Vec<T212ImportBatchSummary>,
@@ -129,9 +132,9 @@ impl std::error::Error for T212SyncError {}
 pub async fn status(user_id: &crate::database::models::auth::UserId) -> anyhow::Result<T212SyncStatus> {
     store::status(user_id, &crate::database::db_client().await?).await
 }
-pub async fn save_schedule(user_id: &crate::database::models::auth::UserId, enabled: bool) -> anyhow::Result<T212SyncStatus> {
-    store::save_schedule(user_id, enabled).await
+pub async fn save_schedule(user_id: &crate::database::models::auth::UserId, account_id: &str, connection_generation: &str, enabled: bool) -> anyhow::Result<T212SyncStatus> {
+    store::save_schedule(user_id, account_id, connection_generation, enabled).await
 }
-pub async fn request_run(user_id: &crate::database::models::auth::UserId, full_history: bool) -> anyhow::Result<T212SyncRunResponse> {
-    store::request_run(user_id, full_history).await
+pub async fn request_run(user_id: &crate::database::models::auth::UserId, account_id: &str, connection_generation: &str, full_history: bool) -> anyhow::Result<T212SyncRunResponse> {
+    store::request_run(user_id, account_id, connection_generation, full_history).await
 }

@@ -28,11 +28,11 @@ pub struct TradingRateLimitResponse {
     details: TradingRateLimitDetails,
 }
 
-fn approval_input(bytes: &[u8]) -> Result<PieApprovalInput, Response> {
+fn approval_input(bytes: &[u8]) -> Result<PieApprovalInput, ErrorResponse> {
     if bytes.is_empty() { return Ok(PieApprovalInput::default()); }
     serde_json::from_slice(bytes).map_err(|_| ErrorResponse::new(
         StatusCode::BAD_REQUEST, "InvalidApproval", "Approval body must contain only an optional confirm_empty_pie boolean.", None,
-    ).into_response())
+    ))
 }
 
 fn failure(error: anyhow::Error) -> Response {
@@ -105,7 +105,8 @@ pub async fn approve(
             return Err(ErrorResponse::new(StatusCode::BAD_REQUEST, "InvalidApproval", "Only Pie deletion accepts an approval body.", None).into_response());
         }
     }
-    trading::approve(&current.id, id, approval_input(&bytes)?).await.map(Json).map_err(failure)
+    let input = approval_input(&bytes).map_err(IntoResponse::into_response)?;
+    trading::approve(&current.id, id, input).await.map(Json).map_err(failure)
 }
 
 #[utoipa::path(post, path = "/api/trading/proposals/{id}/discard", tag = "trading", params(("id" = String, Path)), responses((status = 200, body = Proposal), (status = 409, body = ErrorResponse)), security(("browser_session" = [])))]
@@ -216,7 +217,7 @@ mod tests {
         assert!(!approval_input(b"{}").unwrap().confirm_empty_pie);
         assert!(approval_input(br#"{"confirm_empty_pie":true}"#).unwrap().confirm_empty_pie);
         for invalid in [b"null".as_slice(), br#"{"confirm_empty_pie":null}"#, br#"{"confirm_empty_pie":"true"}"#, br#"{"execute":true}"#] {
-            assert_eq!(approval_input(invalid).unwrap_err().status(), StatusCode::BAD_REQUEST);
+            assert_eq!(approval_input(invalid).unwrap_err().into_response().status(), StatusCode::BAD_REQUEST);
         }
     }
 

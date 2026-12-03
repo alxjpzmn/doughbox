@@ -3,14 +3,10 @@ import useSwr, { useSWRConfig } from 'swr';
 import { InstrumentDetails, PricingStatus } from '@/types/core';
 import { BASE_URL, fetcher, sendMutateRequest } from '@/lib/http';
 import { PriceStatus } from '@/components/composite/price-status';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Button, Card, DecimalInput, Disclosure, EmptyState, Field, Fieldset, Heading, InlineAlert,
+  PriceProvenance, Skeleton, StatusBadge, Switch, TableFilterToolbar, Tabs, TextInput, type PriceProvenanceProps,
+} from '@doughbox/design-system';
 
 const catalogueUrl = `${BASE_URL}/instruments`;
 const affectedEndpoints = [
@@ -27,6 +23,12 @@ const sourceLabels: Record<string, string> = {
   manual: 'Manual override',
   missing: 'Missing',
   unavailable: 'Unavailable',
+};
+
+const evidenceTime = (value?: Date) => {
+  if (!value) return undefined;
+  const date = new Date(String(value));
+  return Number.isNaN(date.getTime()) ? undefined : { dateTime: date.toISOString(), label: date.toLocaleString() };
 };
 
 const errorMessage = (error: unknown): string => {
@@ -122,67 +124,62 @@ const InstrumentCard = ({ instrument }: { instrument: InstrumentDetails }) => {
     void save('price', { price: exactPrice, ...(timestamp ? { as_of: timestamp } : {}) });
   };
 
+  const evidence: PriceProvenanceProps = quote.price == null
+    ? { state: 'missing' }
+    : { state: quote.older_than_hour ? 'stale' : 'current', unitPrice: `${quote.price} ${quote.currency}` };
+
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <CardTitle className="break-words text-lg">{instrument.name}</CardTitle>
-            <CardDescription className="mt-1 break-all font-mono">{instrument.id}</CardDescription>
-          </div>
-          <Badge variant={quote.pinned ? 'secondary' : 'outline'}>{quote.pinned ? 'Pinned manually' : 'Not pinned'}</Badge>
+    <Card className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <Heading level={3} className="break-words">{instrument.name}</Heading>
+          <p className="mt-1 break-all font-mono text-sm text-muted-foreground">{instrument.id}</p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div>
-          <p className="break-all text-xl font-semibold tabular-nums">{quote.price == null ? 'Unavailable · EUR' : `${quote.price} EUR`}</p>
-          <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Source</dt>
-            <dd className="break-words">{sourceLabels[quote.source] ?? quote.source}</dd>
-            <dt className="text-muted-foreground">Venue</dt>
-            <dd className="break-words">{quote.venue || 'Not available'}</dd>
-            <dt className="text-muted-foreground">As of</dt>
-            <dd>{quote.as_of ? new Date(String(quote.as_of)).toLocaleString() : 'Not available'}{quote.older_than_hour && ' · Older than 1h'}</dd>
-          </dl>
+        <StatusBadge tone={quote.pinned ? 'info' : 'neutral'}>{quote.pinned ? 'Pinned manually' : 'Not pinned'}</StatusBadge>
+      </div>
+      <PriceProvenance
+        {...evidence}
+        source={sourceLabels[quote.source] ?? quote.source}
+        venue={quote.venue}
+        eventTime={evidenceTime(quote.as_of)}
+        receivedTime={evidenceTime(quote.received_at)}
+      />
+      {(quote.older_than_hour || quote.indicative) && <div className="flex flex-wrap gap-2">
+        {quote.older_than_hour && <StatusBadge tone="warning">Older than 1h</StatusBadge>}
+        {quote.indicative && <StatusBadge tone="info">Indicative</StatusBadge>}
+      </div>}
+      <Disclosure label={<>Manage instrument<span className="sr-only"> {instrument.name} ({instrument.id})</span></>}>
+        <div className="space-y-5">
+          <p className="text-sm text-muted-foreground">ISIN: <span className="font-mono">{instrument.id}</span> (read-only). Only existing imported instruments can be managed here.</p>
+          <form onSubmit={saveName}>
+            <Fieldset disabled={saving !== null} legend="Instrument name">
+              <Field id={`${fieldId}-name`} label="Name" required hint="Renaming does not change or pin the price.">
+                <TextInput value={name} onChange={event => setName(event.target.value)} />
+              </Field>
+              <Button type="submit" busy={saving === 'name'} busyLabel="Saving name…" disabled={saving !== null || name === instrument.name}>Save name</Button>
+            </Fieldset>
+          </form>
+          <form onSubmit={savePrice}>
+            <Fieldset disabled={saving !== null} legend="Manual EUR price">
+              <Field id={`${fieldId}-price`} label="EUR price per unit" required hint="Use a decimal point. All entered decimal places are preserved.">
+                <DecimalInput autoComplete="off" placeholder="123.456789" value={price} onValueChange={setPrice} />
+              </Field>
+              <Field id={`${fieldId}-as-of`} label="Price time (optional, local time)" hint="Leave blank to use the server's current time. Future times are not allowed.">
+                <TextInput type="datetime-local" step="1" value={asOf} onChange={event => setAsOf(event.target.value)} />
+              </Field>
+              <p className="text-sm text-muted-foreground">Pinning overrides automatic valuation for this instrument until you remove the pin. The instrument name is unchanged.</p>
+              <Button type="submit" busy={saving === 'price'} busyLabel="Saving price…" disabled={saving !== null}>Save and pin EUR price</Button>
+            </Fieldset>
+          </form>
+          {quote.pinned && <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">Remove the manual pin to use the best eligible stored market price or execution fallback again. This does not request a live quote; the resulting price may be unavailable.</p>
+            <Button variant="outline" tone="secondary" busy={saving === 'unpin'} busyLabel="Removing pin…" disabled={saving !== null} onClick={() => void save('unpin')}>
+              Remove manual pin
+            </Button>
+          </div>}
         </div>
-        <details className="border-t pt-3">
-          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">Manage instrument<span className="sr-only"> {instrument.name} ({instrument.id})</span></summary>
-          <div className="space-y-5 pt-3">
-            <p className="text-sm text-muted-foreground">ISIN: <span className="font-mono">{instrument.id}</span> (read-only). Only existing imported instruments can be managed here.</p>
-            <form onSubmit={saveName}>
-              <fieldset disabled={saving !== null} className="min-w-0 space-y-3">
-                <legend className="mb-3 font-medium">Instrument name</legend>
-                <Label htmlFor={`${fieldId}-name`}>Name</Label>
-                <Input id={`${fieldId}-name`} value={name} onChange={event => setName(event.target.value)} required className="min-h-11" />
-                <Button type="submit" className="min-h-11" disabled={saving !== null || name === instrument.name}>
-                  {saving === 'name' ? 'Saving name…' : 'Save name'}
-                </Button>
-                <p className="text-xs text-muted-foreground">Renaming does not change or pin the price.</p>
-              </fieldset>
-            </form>
-            <form onSubmit={savePrice} className="border-t pt-4">
-              <fieldset disabled={saving !== null} className="min-w-0 space-y-3">
-                <legend className="mb-3 font-medium">Manual EUR price</legend>
-                <Label htmlFor={`${fieldId}-price`}>EUR price per unit</Label>
-                <Input id={`${fieldId}-price`} type="text" inputMode="decimal" autoComplete="off" placeholder="123.456789" value={price} onChange={event => setPrice(event.target.value)} required aria-describedby={`${fieldId}-price-help`} className="min-h-11" />
-                <p id={`${fieldId}-price-help`} className="text-xs text-muted-foreground">Use a decimal point. All entered decimal places are preserved.</p>
-                <Label htmlFor={`${fieldId}-as-of`}>Price time (optional, local time)</Label>
-                <Input id={`${fieldId}-as-of`} type="datetime-local" step="1" value={asOf} onChange={event => setAsOf(event.target.value)} aria-describedby={`${fieldId}-time-help`} className="min-h-11 min-w-0" />
-                <p id={`${fieldId}-time-help`} className="text-xs text-muted-foreground">Leave blank to use the server's current time. Future times are not allowed.</p>
-                <p className="text-sm text-muted-foreground">Pinning overrides automatic valuation for this instrument until you remove the pin. The instrument name is unchanged.</p>
-                <Button type="submit" className="min-h-11" disabled={saving !== null}>{saving === 'price' ? 'Saving price…' : 'Save and pin EUR price'}</Button>
-              </fieldset>
-            </form>
-            {quote.pinned && <div className="space-y-3 border-t pt-4">
-              <p className="text-sm text-muted-foreground">Remove the manual pin to use the best eligible stored market price or execution fallback again. This does not request a live quote; the resulting price may be unavailable.</p>
-              <Button type="button" variant="outline" className="min-h-11" disabled={saving !== null} onClick={() => void save('unpin')}>
-                {saving === 'unpin' ? 'Removing pin…' : 'Remove manual pin'}
-              </Button>
-            </div>}
-          </div>
-        </details>
-        {feedback && <p role={feedback.error ? 'alert' : 'status'} className={`break-words text-sm ${feedback.error ? 'text-destructive-foreground' : 'text-muted-foreground'}`}>{feedback.message}</p>}
-      </CardContent>
+      </Disclosure>
+      {feedback && <InlineAlert title={feedback.message} tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'} />}
     </Card>
   );
 };
@@ -202,62 +199,51 @@ const Instruments = () => {
   const matchCount = matchingIds.size;
 
   return (
-    <Tabs defaultValue="price-feeds" className="max-md:pb-28 md:pb-0">
-      <TabsList dock className="mb-6 h-auto sm:w-fit sm:justify-start" aria-label="Data sections">
-        <TabsTrigger value="price-feeds" className="min-h-11">Price Feeds</TabsTrigger>
-        <TabsTrigger value="instrument-management" className="min-h-11">Instruments</TabsTrigger>
-      </TabsList>
-
-      <TabsContent value="price-feeds" forceMount className="data-[state=inactive]:hidden">
-        <PriceStatus />
-      </TabsContent>
-
-
-      <TabsContent value="instrument-management" forceMount className="space-y-6 data-[state=inactive]:hidden">
-        <Card>
-          <CardHeader>
-            <CardTitle>Instruments</CardTitle>
-            <CardDescription>Search and manage all imported instruments, including those no longer held. Prices shown here are safe valuation quotes, not necessarily live market prices.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Label htmlFor="instrument-search">Search by name or ISIN</Label>
-            <Input id="instrument-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name or ISIN" className="min-h-11" />
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-              {data && <p role="status" className="text-sm text-muted-foreground">{matchCount} of {data.length} imported instruments{activeOnly && ' · active only'}</p>}
-              <div className="flex min-h-11 items-center gap-2">
-                <Switch id="active-instruments" checked={activeOnly} onCheckedChange={setActiveOnly} disabled={!pricingStatus} aria-describedby="active-instruments-help" />
-                <Label htmlFor="active-instruments" className="flex min-h-11 cursor-pointer items-center">Active only</Label>
-              </div>
-            </div>
-            <p id="active-instruments-help" className="text-xs text-muted-foreground">Active instruments are those you currently hold, whether or not a price is available.</p>
-            {!pricingStatus && !pricingError && <p role="status" className="text-sm text-muted-foreground">Loading current holdings…</p>}
-            {pricingError && <p role="alert" className="text-sm text-destructive-foreground">{pricingStatus ? 'Current holdings could not be refreshed. The active filter uses the last loaded holdings.' : 'The active filter is unavailable because current holdings could not be loaded.'}</p>}
-          </CardContent>
+    <Tabs label="Data sections" defaultValue="price-feeds" keepMounted items={[
+      { id: 'price-feeds', label: 'Price Feeds', content: <PriceStatus /> },
+      { id: 'instrument-management', label: 'Instruments', content: <div className="space-y-6">
+        <Card className="space-y-3">
+          <Heading>Instruments</Heading>
+          <p className="text-sm text-muted-foreground">Search and manage all imported instruments, including those no longer held. Prices shown here are safe valuation quotes, not necessarily live market prices. Older-than-one-hour status is based on clock age, not market hours.</p>
+          <TableFilterToolbar
+            label="Search by name or ISIN"
+            query={search}
+            onQueryChange={setSearch}
+            placeholder="Name or ISIN"
+            filterAction={<Switch id="active-instruments" label="Active only" checked={activeOnly} onChange={event => setActiveOnly(event.currentTarget.checked)} disabled={!pricingStatus} aria-describedby="active-instruments-help" />}
+          />
+          {data && <p role="status" className="text-sm text-muted-foreground">{matchCount} of {data.length} imported instruments{activeOnly && ' · active only'}</p>}
+          <p id="active-instruments-help" className="text-xs text-muted-foreground">Active instruments are those you currently hold, whether or not a price is available.</p>
+          {!pricingStatus && !pricingError && <p role="status" className="text-sm text-muted-foreground">Loading current holdings…</p>}
+          {pricingError && <InlineAlert title={pricingStatus ? 'Current holdings could not be refreshed.' : 'The active filter is unavailable.'} tone="warning" live="assertive">
+            {pricingStatus ? 'The active filter uses the last loaded holdings.' : 'Current holdings could not be loaded.'}
+          </InlineAlert>}
         </Card>
 
-        {error && <Card><CardContent className="space-y-3 pt-6">
-          <p role="alert" className="break-words text-sm text-destructive-foreground">{data ? 'The catalogue could not be refreshed. Previously loaded instruments are shown. ' : 'The instrument catalogue could not be loaded. '}{errorMessage(error)}</p>
-          <Button type="button" variant="outline" className="min-h-11" disabled={isValidating} onClick={() => void mutate().catch(() => undefined)}>{isValidating ? 'Retrying…' : 'Retry catalogue'}</Button>
-        </CardContent></Card>}
+        {error && <Card className="space-y-3">
+          <InlineAlert title={data ? 'The catalogue could not be refreshed.' : 'The instrument catalogue could not be loaded.'} tone="danger" live="assertive">
+            {data && 'Previously loaded instruments are shown. '}{errorMessage(error)}
+          </InlineAlert>
+          <Button variant="outline" tone="secondary" busy={isValidating} busyLabel="Retrying…" onClick={() => void mutate().catch(() => undefined)}>Retry catalogue</Button>
+        </Card>}
 
         {isLoading && !data && <div role="status" aria-label="Loading instruments" className="space-y-4">
-          {[0, 1, 2].map(index => <Card key={index}><CardContent className="space-y-3 pt-6"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-1/3" /><Skeleton className="h-8 w-1/2" /></CardContent></Card>)}
+          {[0, 1, 2].map(index => <Card key={index} className="space-y-3"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-1/3" /><Skeleton className="h-8 w-1/2" /></Card>)}
         </div>}
 
-        {data?.length === 0 && <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">No imported instruments yet. Instruments appear here after importing your investment data.</p></CardContent></Card>}
-        {data && data.length > 0 && matchCount === 0 && <Card><CardContent className="space-y-3 pt-6">
-          <p className="text-sm text-muted-foreground">{activeOnly ? (query ? 'No active instruments match your search.' : 'You do not currently hold any imported instruments.') : 'No instruments match your search.'}</p>
-          <div className="flex flex-wrap gap-2">
-            {query && <Button type="button" variant="outline" className="min-h-11" onClick={() => setSearch('')}>Clear search</Button>}
-            {activeOnly && <Button type="button" variant="outline" className="min-h-11" onClick={() => setActiveOnly(false)}>Show all instruments</Button>}
-          </div>
-        </CardContent></Card>}
-
+        {data?.length === 0 && <EmptyState title="No imported instruments yet">Instruments appear here after importing your investment data.</EmptyState>}
+        {data && data.length > 0 && matchCount === 0 && <EmptyState
+          title={activeOnly ? (query ? 'No active instruments match your search.' : 'You do not currently hold any imported instruments.') : 'No instruments match your search.'}
+          action={<div className="flex flex-wrap gap-2">
+            {query && <Button variant="outline" tone="secondary" onClick={() => setSearch('')}>Clear search</Button>}
+            {activeOnly && <Button variant="outline" tone="secondary" onClick={() => setActiveOnly(false)}>Show all instruments</Button>}
+          </div>}
+        />}
         {data && data.length > 0 && <div className="space-y-4">
           {data.map(instrument => <div key={instrument.id} hidden={!matchingIds.has(instrument.id)}><InstrumentCard instrument={instrument} /></div>)}
         </div>}
-      </TabsContent>
-    </Tabs>
+      </div> },
+    ]} />
   );
 };
 

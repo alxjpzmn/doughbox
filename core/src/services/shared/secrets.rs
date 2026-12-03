@@ -37,7 +37,7 @@ pub fn encrypt(plaintext: &[u8], key: &[u8; 32], aad: &[u8]) -> Result<String> {
 }
 
 pub fn decrypt(envelope: &str, key: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>> {
-    if envelope.len() < (NONCE_BYTES + TAG_BYTES) * 2 || envelope.len() % 2 != 0 {
+    if envelope.len() < (NONCE_BYTES + TAG_BYTES) * 2 || !envelope.len().is_multiple_of(2) {
         bail!("Encrypted secret is invalid");
     }
     let mut encrypted = vec![0_u8; envelope.len() / 2];

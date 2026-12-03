@@ -1,0 +1,33 @@
+.ds-operations-panel {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-inline-size: 0;
+  padding: var(--ds-panel-padding);
+  background: var(--ds-background);
+  border-radius: var(--ds-radius-md);
+  overflow-wrap: anywhere;
+}
+.ds-operations-panel > .ds-button { justify-self: start; }
+.ds-operations-note { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-operations-facts, .ds-operations-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px 16px;
+  min-inline-size: 0;
+}
+.ds-operations-panel > .ds-operations-facts { margin: 0; }
+.ds-operations-facts > div, .ds-operations-fields > * { min-inline-size: 0; }
+.ds-operations-facts dt {
+  margin-block-end: 4px;
+  color: var(--ds-text-muted);
+  font: var(--ds-type-caption);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.ds-operations-facts dd { font: var(--ds-type-data); font-variant-numeric: tabular-nums; }
+.ds-operations-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-operations-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.ds-operations-columns > section { flex: 1 1 17rem; }
+.ds-operations-columns > form { flex: 2 1 30rem; }
+.ds-operations-demo { display: grid; gap: 8px; }

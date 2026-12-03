@@ -1,11 +1,16 @@
 mod prepare;
+mod practice;
 mod reconcile;
 
 pub(crate) use prepare::{
     canonical_decimal, canonical_timestamp, fingerprint_native, prepare_trading212_csv,
     PreparedT212Batch, PreparedT212Row, T212Financial,
 };
-pub(crate) use reconcile::{apply_trading212_batch, candidates_for_rows, create_event, evidence_conflicts, insert_financial, legacy_income_key_matches, withholding_reported, Candidate};
+pub(crate) use reconcile::{
+    apply_trading212_batch, candidates_for_rows, create_event, current_evidence_conflicts,
+    insert_financial, legacy_fx_source_matches, legacy_income_key_matches, withholding_reported,
+    Candidate, NewActivityEvent,
+};
 
 use crate::{
     database::{db_client, models::auth::UserId},
@@ -187,6 +192,7 @@ mod tests {
             ("Market buy", 4, ""), ("Market buy", 5, "invalid"), ("Market buy", 9, "0"),
             ("Market buy", 6, ""), ("Dividend", 4, ""), ("Dividend", 5, ""),
             ("Interest on cash", 7, ""), ("Lending interest", 8, "Unknown"),
+            ("Dividend", 12, "not a number"), ("Interest on cash", 12, "n/a"),
             ("Interest on cash", 1, "not a time"),
         ] {
             let mut malformed = row(action, "bad", time);
@@ -202,6 +208,30 @@ mod tests {
         let mut invalid = csv(HEADERS, &[]);
         invalid.extend_from_slice(b"only,two\n");
         assert!(prepare_trading212_csv(&owner(), &invalid).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn withholding_requires_a_real_amount_even_when_the_column_is_present() {
+        for kind in ["Dividend", "Interest on cash"] {
+            let mut entry = row(kind, "income-id", "2025-01-01 12:00:00");
+            entry[12].clear();
+            let blank = prepare_trading212_csv(&owner(), &csv(HEADERS, &[entry.clone()])).await.unwrap();
+            assert!(!withholding_reported(&blank.rows[0]));
+            let mut no_column = HEADERS.to_vec();
+            no_column.remove(12);
+            let mut missing = entry.clone();
+            missing.remove(12);
+            let missing = prepare_trading212_csv(&owner(), &csv(&no_column, &[missing])).await.unwrap();
+            assert!(!withholding_reported(&missing.rows[0]));
+            entry[12] = "0".into();
+            let zero = prepare_trading212_csv(&owner(), &csv(HEADERS, &[entry.clone()])).await.unwrap();
+            assert!(withholding_reported(&zero.rows[0]));
+            entry[12].clear();
+            entry.push("true".into());
+            let mut headers = HEADERS.to_vec();
+            headers.push("Withholding tax reported");
+            assert!(prepare_trading212_csv(&owner(), &csv(&headers, &[entry])).await.is_err());
+        }
     }
 
     #[tokio::test]

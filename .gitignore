@@ -14,6 +14,7 @@ node_modules
 
 # dependencies
 /node_modules
+.pnpm-store/
 /.pnp
 .pnp.js
 
@@ -23,6 +24,8 @@ node_modules
 # production
 dist
 dev-dist
+/design-system/storybook-static/
+/design-system/test-results/
 
 # misc
 .DS_Store

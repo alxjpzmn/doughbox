@@ -142,7 +142,7 @@ pub async fn get_events(
     events.extend(process_asset_snapshot_rows(asset_snapshot_rows)?);
     events.extend(process_asset_valuation_rows(asset_valuation_rows)?);
 
-    events.sort_by(|event_a, event_b| event_a.date.cmp(&event_b.date));
+    events.sort_by_key(|event| event.date);
 
     Ok(events)
 }
@@ -343,7 +343,7 @@ async fn event_exchange_rate(
 /// currency `amount_eur` total or gross up by only the treaty-creditable tax.
 async fn income_tax_values(
     gross: Decimal,
-    withholding: Decimal,
+    withholding: Option<Decimal>,
     currency: &str,
     withholding_currency: &str,
     date: DateTime<Utc>,
@@ -355,6 +355,8 @@ async fn income_tax_values(
         event_exchange_rate(read_only_client, currency, "EUR", &date.date_naive()).await?
     };
     anyhow::ensure!(eur_per_native > dec!(0), "Income FX rate must be positive");
+    let native_per_eur = Some(dec!(1) / eur_per_native);
+    let Some(withholding) = withholding else { return Ok((native_per_eur, None)); };
     let withholding_native = if withholding == dec!(0) || withholding_currency == currency {
         withholding.abs()
     } else {
@@ -368,7 +370,7 @@ async fn income_tax_values(
     };
     anyhow::ensure!(gross != dec!(0) || withholding_native == dec!(0), "Withholding with zero gross income requires manual correction on {}", date);
     let percent = if gross != dec!(0) { withholding_native / gross.abs() } else { dec!(0) };
-    Ok((Some(dec!(1) / eur_per_native), Some(percent)))
+    Ok((native_per_eur, Some(percent)))
 }
 
 async fn process_interest_rows(
@@ -395,16 +397,13 @@ async fn process_interest_rows(
         let unit_label: Option<String> = try_get_col(row, 11, "unit_label", &ctx)?;
         let tax_supported = tax_treatment == "Included";
 
-        let withholding_tax = withholding_tax.unwrap_or(dec!(0.0));
-        let withholding_tax_currency =
-            withholding_tax_currency.unwrap_or_else(|| event_currency.clone());
-
-        let (applied_fx_rate, mut withholding_tax_percent) = if tax_supported {
-            income_tax_values(amount, withholding_tax, &event_currency, &withholding_tax_currency, date, read_only_client).await?
+        let (applied_fx_rate, withholding_tax_percent) = if tax_supported {
+            let withholding = if withholding_reported(row)? { withholding_tax } else { None };
+            income_tax_values(amount, withholding, &event_currency,
+                withholding_tax_currency.as_deref().unwrap_or(&event_currency), date, read_only_client).await?
         } else {
             (None, None)
         };
-        if !withholding_reported(row)? { withholding_tax_percent = None; }
 
         let (import_source, imported_at) = import_provenance(row)?;
         let event = PortfolioEvent {
@@ -508,13 +507,10 @@ async fn process_dividend_rows(
         let isin: String = try_get_col(row, 3, "isin", &ctx)?;
         let broker: String = try_get_col(row, 7, "broker", &ctx)?;
 
-        let withholding_tax = withholding_tax.unwrap_or(dec!(0.0));
-        let withholding_tax_currency =
-            withholding_tax_currency.unwrap_or_else(|| event_currency.clone());
-
-        let (applied_fx_rate, mut withholding_tax_percent) =
-            income_tax_values(amount, withholding_tax, &event_currency, &withholding_tax_currency, date, read_only_client).await?;
-        if !withholding_reported(row)? { withholding_tax_percent = None; }
+        let withholding = if withholding_reported(row)? { withholding_tax } else { None };
+        let (applied_fx_rate, withholding_tax_percent) =
+            income_tax_values(amount, withholding, &event_currency,
+                withholding_tax_currency.as_deref().unwrap_or(&event_currency), date, read_only_client).await?;
 
         let (import_source, imported_at) = import_provenance(row)?;
         let event = PortfolioEvent {
@@ -995,7 +991,7 @@ mod tax_event_tests {
     #[tokio::test]
     async fn income_preserves_gross_and_actual_withholding_before_treaty_cap() {
         let date = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
-        let (rate, percent) = income_tax_values(dec!(100), dec!(30), "EUR", "EUR", date, None).await.unwrap();
+        let (rate, percent) = income_tax_values(dec!(100), Some(dec!(30)), "EUR", "EUR", date, None).await.unwrap();
         assert_eq!(rate, Some(dec!(1)));
         assert_eq!(percent, Some(dec!(0.30)));
     }
@@ -1003,7 +999,7 @@ mod tax_event_tests {
     #[tokio::test]
     async fn income_reversal_preserves_the_refunded_withholding_rate() {
         let date = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
-        let (rate, percent) = income_tax_values(dec!(-100), dec!(-30), "EUR", "EUR", date, None).await.unwrap();
+        let (rate, percent) = income_tax_values(dec!(-100), Some(dec!(-30)), "EUR", "EUR", date, None).await.unwrap();
         assert_eq!(rate, Some(dec!(1)));
         assert_eq!(percent, Some(dec!(0.30)));
     }
@@ -1011,6 +1007,15 @@ mod tax_event_tests {
     #[tokio::test]
     async fn withholding_on_zero_income_is_an_error_not_silent_zero_tax() {
         let date = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
-        assert!(income_tax_values(dec!(0), dec!(10), "EUR", "EUR", date, None).await.is_err());
+        assert!(income_tax_values(dec!(0), Some(dec!(10)), "EUR", "EUR", date, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn income_conversion_retains_unknown_and_explicit_zero() {
+        let date = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
+        for withheld in [None, Some(dec!(0))] {
+            assert_eq!(income_tax_values(dec!(100), withheld, "EUR", "EUR", date, None).await.unwrap(),
+                (Some(dec!(1)), withheld));
+        }
     }
 }

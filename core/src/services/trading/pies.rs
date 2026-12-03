@@ -16,7 +16,8 @@ where
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, JsonSchema, ToSchema)]
 pub enum DividendCashAction {
-    REINVEST,
+    #[serde(rename = "REINVEST")]
+    Reinvest,
     #[serde(rename = "TO_ACCOUNT_CASH")]
     ToAccountCash,
 }
@@ -325,36 +326,13 @@ fn snapshot(row: &Row) -> Connection {
     }
 }
 
-async fn authorize(
-    user_id: &UserId,
-    client: &mut Client,
-    access: PieAccess<'_>,
-    generation: &str,
-) -> anyhow::Result<()> {
-    let tx = client.transaction().await?;
-    let row = connection_on(user_id, &tx, access).await?;
-    ensure!(
-        row.get::<_, &str>("generation") == generation,
-        "Trading connection changed. Refresh before continuing."
-    );
-    tx.commit().await?;
-    Ok(())
-}
-
 async fn connection(
     user_id: &UserId,
     client: &mut Client,
     access: PieAccess<'_>,
-    generation: Option<&str>,
 ) -> anyhow::Result<Connection> {
     let tx = client.transaction().await?;
     let row = connection_on(user_id, &tx, access).await?;
-    if let Some(generation) = generation {
-        ensure!(
-            row.get::<_, &str>("generation") == generation,
-            "Trading connection changed. Refresh before continuing."
-        );
-    }
     let current = snapshot(&row);
     tx.commit().await?;
     Ok(current)
@@ -375,35 +353,33 @@ fn read_error(error: PieBrokerError) -> anyhow::Error {
 }
 
 async fn read_detail(
-    user_id: &UserId,
-    client: &mut Client,
-    access: PieAccess<'_>,
-    generation: &str,
     broker: &BrokerClient,
     id: &str,
 ) -> anyhow::Result<Option<PieDetail>> {
-    let outcome = broker.pie(id).await;
-    authorize(user_id, client, access, generation).await?;
-    match outcome {
+    match broker.pie(id).await {
         Ok(Some(mut detail)) => {
             let _ = domain::fill_missing_targets(&mut detail);
             Ok(Some(detail))
         }
         Ok(None) => Ok(None),
-        Err(error) => Err(read_error(error)),
+        Err(error) => {
+            broker.authorize(true).await?;
+            Err(read_error(error))
+        }
     }
 }
 
 pub async fn list(user_id: &UserId, access: PieAccess<'_>) -> anyhow::Result<PieList> {
     super::check_setup()?;
     let mut client = db_client().await?;
-    let current = connection(user_id, &mut client, access, None).await?;
+    let current = connection(user_id, &mut client, access).await?;
     let broker = current.broker(user_id, access).await?;
-    let outcome = broker.pies().await;
-    connection(user_id, &mut client, access, Some(&current.generation)).await?;
-    match outcome {
+    match broker.pies().await {
         Ok(list) => Ok(list),
-        Err(error) => Err(read_error(error)),
+        Err(error) => {
+            broker.authorize(true).await?;
+            Err(read_error(error))
+        }
     }
 }
 
@@ -415,17 +391,9 @@ pub async fn detail(
     super::check_setup()?;
     domain::validate_id(pie_id)?;
     let mut client = db_client().await?;
-    let current = connection(user_id, &mut client, access, None).await?;
+    let current = connection(user_id, &mut client, access).await?;
     let broker = current.broker(user_id, access).await?;
-    read_detail(
-        user_id,
-        &mut client,
-        access,
-        &current.generation,
-        &broker,
-        pie_id,
-    )
-    .await?
+    read_detail(&broker, pie_id).await?
     .ok_or_else(|| AuthError::NotFound.into())
 }
 
@@ -466,7 +434,7 @@ pub async fn submit(
         PieOperationInput::Update { pie_id, .. }
         | PieOperationInput::Duplicate { pie_id, .. }
         | PieOperationInput::Delete { pie_id } => {
-            let mut source = read_detail(user_id, &mut client, access, &current.generation, &broker, pie_id).await?.context("Source Pie no longer exists.")?;
+            let mut source = read_detail(&broker, pie_id).await?.context("Source Pie no longer exists.")?;
             domain::fill_missing_targets(&mut source)?;
             Some(source)
         }
@@ -509,7 +477,7 @@ fn source_id(mutation: &PreparedPieMutation) -> Option<&str> {
 fn known_target(pie: &PieResult) -> Option<&str> {
     pie.broker_pie_id
         .as_deref()
-        .or_else(|| match &pie.mutation {
+        .or(match &pie.mutation {
             PreparedPieMutation::Update { pie_id, .. } | PreparedPieMutation::Delete { pie_id } => {
                 Some(pie_id.as_str())
             }
@@ -518,57 +486,30 @@ fn known_target(pie: &PieResult) -> Option<&str> {
 }
 
 async fn observe(
-    user_id: &UserId,
-    client: &mut Client,
     broker: &BrokerClient,
-    generation: &str,
     pie: &mut PieResult,
 ) -> anyhow::Result<()> {
-    let Some(id) = known_target(pie).map(str::to_owned) else {
-        pie.error = Some("No broker Pie ID was returned. Check Trading 212 manually; this request will not be resent and copies will not be identified by name.".into());
-        return Ok(());
+    let Some(id) = known_target(pie) else {
+        anyhow::bail!("No broker Pie ID was returned. Check Trading 212 manually; this request will not be resent and copies will not be identified by name.");
     };
-    match read_detail(
-        user_id,
-        client,
-        PieAccess::Browser,
-        generation,
-        broker,
-        &id,
-    )
-    .await
-    {
-        Ok(actual) => {
-            let matches = match &actual {
-                Some(actual) => {
-                    !matches!(pie.mutation, PreparedPieMutation::Delete { .. })
-                        && domain::result_matches(pie, actual)
-                }
-                None => matches!(pie.mutation, PreparedPieMutation::Delete { .. }),
-            };
-            pie.observation = Some(PieObservation {
-                observed_at: Utc::now(),
-                state: if actual.is_some() {
-                    PieObservationState::Present
-                } else {
-                    PieObservationState::Absent
-                },
-                pie: actual,
-            });
-            if matches!(pie.status, PieStatus::Submitted | PieStatus::Confirmed) && matches {
-                pie.status = PieStatus::Confirmed;
-                pie.error = None;
-            } else if pie.status == PieStatus::Unknown {
-                pie.error = Some("Broker state observed, but dispatch attribution remains unknown. Matching settings or absence do not prove this request executed. Check Trading 212 before proposing another mutation.".into());
-            } else {
-                pie.error = Some("The acknowledged request is not yet verified: observed broker configuration does not match the approved result. No request was resent.".into());
-            }
-        }
-        Err(error) => {
-            pie.error = Some(format!(
-                "Broker verification unavailable: {error}. No mutation was retried."
-            ));
-        }
+    let actual = read_detail(broker, id).await?;
+    let matches = match &actual {
+        Some(actual) => !matches!(pie.mutation, PreparedPieMutation::Delete { .. })
+            && domain::result_matches(pie, actual),
+        None => matches!(pie.mutation, PreparedPieMutation::Delete { .. }),
+    };
+    pie.observation = Some(PieObservation {
+        observed_at: Utc::now(),
+        state: if actual.is_some() { PieObservationState::Present } else { PieObservationState::Absent },
+        pie: actual,
+    });
+    if matches!(pie.status, PieStatus::Submitted | PieStatus::Confirmed) && matches {
+        pie.status = PieStatus::Confirmed;
+        pie.error = None;
+    } else if pie.status == PieStatus::Unknown {
+        pie.error = Some("Broker state observed, but dispatch attribution remains unknown. Matching settings or absence do not prove this request executed. Check Trading 212 before proposing another mutation.".into());
+    } else {
+        pie.error = Some("The acknowledged request is not yet verified: observed broker configuration does not match the approved result. No request was resent.".into());
     }
     Ok(())
 }
@@ -577,21 +518,11 @@ pub(super) async fn execute(
     user_id: &UserId,
     client: &mut Client,
     broker: &BrokerClient,
-    generation: &str,
     id: &str,
     pie: &mut PieResult,
 ) -> anyhow::Result<()> {
-    if let Some(source_id) = source_id(&pie.mutation).map(str::to_owned) {
-        match read_detail(
-            user_id,
-            client,
-            PieAccess::Browser,
-            generation,
-            broker,
-            &source_id,
-        )
-        .await
-        {
+    if let Some(source_id) = source_id(&pie.mutation) {
+        match read_detail(broker, source_id).await {
             Ok(Some(mut actual)) => {
                 let _ = domain::fill_missing_targets(&mut actual);
                 let configuration_ok = pie.before.as_ref().is_some_and(|before| domain::configuration_matches(before, &actual));
@@ -636,8 +567,6 @@ pub(super) async fn execute(
             return Ok(());
         }
     }
-    pie.status = PieStatus::Submitting;
-    store::save_pie(user_id, client, id, pie).await?;
     // One dispatch only. A remote application can still race after preflight.
     let outcome = match &pie.mutation {
         PreparedPieMutation::Create { settings } => {
@@ -673,7 +602,9 @@ pub(super) async fn execute(
     }
     store::save_pie(user_id, client, id, pie).await?;
     if pie.status == PieStatus::Submitted {
-        observe(user_id, client, broker, generation, pie).await?;
+        if let Err(error) = observe(broker, pie).await {
+            pie.error = Some(format!("Broker verification unavailable: {error}. No mutation was retried."));
+        }
         store::save_pie(user_id, client, id, pie).await?;
     } else if pie.status == PieStatus::Unknown && known_target(pie).is_none() {
         pie.error = Some(format!("{} Check Trading 212 manually; no broker ID was returned. Do not retry blindly. This request will not be resent.", pie.error.as_deref().unwrap_or("Outcome unknown.")));
@@ -691,7 +622,7 @@ pub async fn reconcile(user_id: &UserId, proposal_id: &str) -> anyhow::Result<Pr
             "Another proposal is executing. Wait for it to finish."
         );
         store::recover_on(user_id, &client).await?;
-        let current = connection(user_id, &mut client, PieAccess::Browser, None).await?;
+        let current = connection(user_id, &mut client, PieAccess::Browser).await?;
         let row = client
             .query_opt(
                 "SELECT * FROM trading_proposals WHERE user_id=$1 AND id=$2 AND generation=$3",
@@ -712,7 +643,7 @@ pub async fn reconcile(user_id: &UserId, proposal_id: &str) -> anyhow::Result<Pr
             "This Pie request has no dispatched outcome to check."
         );
         let broker = current.broker(user_id, PieAccess::Browser).await?;
-        observe(user_id, &mut client, &broker, &current.generation, pie).await?;
+        observe(&broker, pie).await?;
         store::save_pie(user_id, &client, proposal_id, pie).await?;
         Ok(proposal)
     };

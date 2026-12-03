@@ -1,0 +1,24 @@
+.ds-trade-review, .ds-trade-confirm, .ds-trade-controls, .ds-trade-header, .ds-trade-line, .ds-trade-snapshot, .ds-trade-side {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-inline-size: 0; overflow-wrap: anywhere;
+}
+.ds-trade-review { padding: var(--ds-panel-padding); gap: 16px; border-radius: var(--ds-radius-md); background: var(--ds-background); }
+.ds-trade-badges, .ds-trade-actions, .ds-trade-line-title, .ds-trade-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+.ds-trade-badges { gap: 8px; align-items: center; }
+.ds-trade-line, .ds-trade-snapshot, .ds-trade-side, .ds-trade-attest { padding: 16px; border-radius: var(--ds-radius-rounded); background: var(--ds-surface-inset); }
+.ds-trade-line-title { justify-content: space-between; }
+.ds-trade-line-title span, .ds-trade-meta, .ds-trade-facts dt, .ds-trade-note { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-trade-facts > div { display: grid; gap: 2px; min-inline-size: 0; }
+.ds-trade-facts dd, .ds-trade-side b { font: var(--ds-type-body-medium); font-variant-numeric: tabular-nums; }
+.ds-trade-orders { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ds-trade-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; }
+.ds-trade-side { align-content: start; gap: 6px; }
+.ds-trade-side h3 { color: var(--ds-text-muted); font: var(--ds-type-secondary); }
+.ds-trade-side ol { display: grid; gap: 10px; margin: 0; padding-inline-start: 1.4em; }
+.ds-trade-side li b { display: block; }
+.ds-trade-attest { min-inline-size: 0; border: 0; }
+.ds-trade-attest legend { float: inline-start; width: 100%; font: var(--ds-type-body-medium); }
+.ds-trade-attest p { clear: both; padding-block: 6px; font: var(--ds-type-secondary); }
+.ds-trade-attest .ds-choice { display: flex; }
+.ds-trade-note blockquote { margin: 4px 0 0; color: var(--ds-foreground); }
+.ds-trade-actions:empty { display: none; }
+.ds-trade-actions .ds-button, .ds-trade-review .ds-badge { white-space: normal; max-inline-size: 100%; }

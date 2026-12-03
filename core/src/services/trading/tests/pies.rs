@@ -329,6 +329,12 @@ async fn concurrent_keys_approvals_and_cross_kind_collisions_never_duplicate_dis
     assert_eq!(pie(&checked).status, PieStatus::Confirmed);
     assert!(pie(&checked).error.is_none());
     assert!(pie(&fixture.load(&result.id).await).error.is_none());
+    let observed_at = pie(&checked).observation.as_ref().unwrap().observed_at;
+    let reads = fixture.stub.state.lock().unwrap().reads;
+    let cooldown = service::reconcile(&fixture.user, &result.id).await.err().expect("explicit lookup is cooling down");
+    assert!(cooldown.downcast_ref::<super::super::rate_limits::BrokerRateLimited>().is_some());
+    assert_eq!(fixture.stub.state.lock().unwrap().reads, reads);
+    assert_eq!(pie(&fixture.load(&result.id).await).observation.as_ref().unwrap().observed_at, observed_at);
     assert_eq!(fixture.stub.state.lock().unwrap().writes.len(), 1);
     fixture.close().await;
 }
@@ -523,6 +529,35 @@ async fn recovery_reconnect_and_order_reconciliation_preserve_selected_payload()
     let next = service::submit(&fixture.user, PieAccess::Browser, create_input("new-currency"))
         .await.unwrap().proposal;
     assert_eq!(pie(&next).account_currency.as_deref(), Some("USD"));
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "isolated TEST_POSTGRES_URL; dedicated process --test-threads=1"]
+async fn terminated_execution_waiting_for_pie_admission_recovers_as_not_sent() {
+    let fixture = Fixture::new().await;
+    let proposal = service::submit(&fixture.user, PieAccess::Browser, create_input("interrupted-wait")).await.unwrap().proposal;
+    fixture.db.execute("INSERT INTO trading_rate_limit(environment,scope_kind,scope_id,bucket,interval_millis)
+        VALUES('demo','account','pie-account','pie_request',6000)", &[]).await.unwrap();
+    let mut blocker = crate::database::db_client().await.unwrap();
+    let tx = blocker.transaction().await.unwrap();
+    let pid: i32 = tx.query_one("SELECT pg_backend_pid() FROM trading_rate_limit WHERE bucket='pie_request' FOR UPDATE", &[]).await.unwrap().get(0);
+    let user = fixture.user.clone();
+    let id = proposal.id.clone();
+    let task = tokio::spawn(async move { approve(&user, id, PieApprovalInput::default()).await });
+    super::reconciliation::wait_for_blocked_session(&tx, pid).await;
+    assert_eq!(pie(&fixture.load(&proposal.id).await).status, PieStatus::Pending);
+    let terminated: bool = fixture.db.query_one("SELECT pg_terminate_backend(pid) FROM pg_locks
+        WHERE locktype='advisory' AND granted AND classid::bigint=((hashtextextended('doughbox:trading:' || $1::text,0)>>32)&4294967295)
+        AND objid::bigint=(hashtextextended('doughbox:trading:' || $1::text,0)&4294967295)", &[&fixture.user.as_str()]).await.unwrap().get(0);
+    assert!(terminated);
+    assert!(task.await.unwrap().is_err());
+    tx.commit().await.unwrap();
+    store::recover_interrupted(&fixture.user).await.unwrap();
+    let recovered = fixture.load(&proposal.id).await;
+    assert_eq!(recovered.status, "completed");
+    assert_eq!(pie(&recovered).status, PieStatus::Discarded);
+    assert!(fixture.stub.state.lock().unwrap().writes.is_empty());
     fixture.close().await;
 }
 

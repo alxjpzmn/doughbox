@@ -13,6 +13,23 @@ pub async fn lock_owner(user_id: &UserId, tx: &Transaction<'_>) -> anyhow::Resul
     Ok(())
 }
 
+/// A durable upload claim was authorized when the worker took it. Lock the
+/// exact job so a disabled owner can finish it, but not start another import.
+pub(crate) async fn lock_import_owner(
+    user_id: &UserId, tx: &Transaction<'_>, context: &T212ImportContext,
+) -> anyhow::Result<()> {
+    let Some(job_id) = &context.statement_job_id else { return lock_owner(user_id, tx).await };
+    ensure!(context.source == T212ImportSource::StatementCsv, "Only statements have queue claims");
+    auth::lock_user(user_id, tx).await?;
+    let id: i64 = job_id.parse().context("Invalid statement claim")?;
+    ensure!(tx.query_opt(
+        "SELECT 1 FROM statement_import_job WHERE user_id=$1 AND id=$2 AND status='running'
+         AND trading212_account_id IS NOT DISTINCT FROM $3::text FOR UPDATE",
+        &[&user_id.as_str(), &id, &context.account_id],
+    ).await?.is_some(), "Statement claim no longer belongs to this import");
+    Ok(())
+}
+
 pub async fn lock_ingestion(user_id: &UserId, tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtextextended('doughbox:t212-import:' || $1::text, 0))",
@@ -135,7 +152,7 @@ pub async fn finish_batch(
             &[&user_id.as_str(), &run_id],
         ).await?;
         if let Some(run) = run {
-            if batch.get::<_, i32>("review_count") > 0 {
+            if run.get::<_, i32>("review_count") > 0 {
                 tx.execute("UPDATE t212_sync_run SET status='needs_review' WHERE user_id=$1 AND id=$2",
                     &[&user_id.as_str(), &run_id]).await?;
             } else if run.get::<_, String>("phase").starts_with("history_") {
@@ -146,8 +163,9 @@ pub async fn finish_batch(
             } else {
                 let to: Option<chrono::DateTime<chrono::Utc>> = batch.get("report_to");
                 let from: Option<chrono::DateTime<chrono::Utc>> = batch.get("report_from");
-                if to == run.get("report_to") && from == run.get("report_from") && to.is_some() {
-                    let to = to.expect("checked report interval");
+                if let Some(to) = to.filter(|&to| {
+                    Some(to) == run.get("report_to") && from == run.get("report_from")
+                }) {
                     let complete = to >= run.get::<_, chrono::DateTime<chrono::Utc>>("range_to");
                     let account_id: String = run.get("account_id");
                     tx.execute(

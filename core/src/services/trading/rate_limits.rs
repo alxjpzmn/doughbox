@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 use tokio_postgres::{Client, Transaction};
 
-use crate::{database::{db_client, models::auth::UserId, queries::auth}, services::auth::AuthError};
+use crate::{database::{db_client, models::auth::UserId}, services::auth::AuthError};
 use super::provider::Credentials;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,13 @@ pub enum BrokerAccess {
     Owner { user_id: UserId, generation: String },
     Agent { user_id: UserId, generation: String, token_hash: String },
     ConnectionSetup { user_id: UserId, expected_generation: String },
-    Approved { user_id: UserId, generation: String },
+    Approved { user_id: UserId, generation: String, proposal_id: String, executor_pid: i32 },
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Mutation {
+    Order(i32),
+    Pie,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +48,7 @@ pub fn key_hash(credentials: &Credentials) -> String { blake3::hash(credentials.
 
 pub fn spacing_millis(bucket: &str) -> anyhow::Result<i64> {
     Ok(match bucket {
-        "account_summary"|"pending_orders"|"order_history"|"pie_request"=>6000,
+        "account_summary"|"pending_orders"|"order_history"|"dividend_history"|"transaction_history"|"pie_request"=>6000,
         "positions"=>2000,"instruments"=>60000,"limit_order"=>3000,
         "pie_list"|"export_create"=>31000,"export_status"=>61000,
         _=>anyhow::bail!("Unknown Trading 212 request budget"),
@@ -89,24 +95,59 @@ pub async fn promote_scope(scope: &BrokerRateScope, broker_account_id: &str, key
 
 async fn authority(tx: &Transaction<'_>, access: &BrokerAccess, read: bool) -> anyhow::Result<()> {
     let (user_id,generation)=match access {
-        BrokerAccess::Owner{user_id,generation}|BrokerAccess::Agent{user_id,generation,..}|BrokerAccess::Approved{user_id,generation}=>(user_id,generation),
+        BrokerAccess::Owner{user_id,generation}|BrokerAccess::Agent{user_id,generation,..}|BrokerAccess::Approved{user_id,generation,..}=>(user_id,generation),
         BrokerAccess::ConnectionSetup{user_id,expected_generation}=>(user_id,expected_generation),
     };
-    let owner=auth::lock_user(user_id,tx).await?;
-    let approved=matches!(access,BrokerAccess::Approved{..}) && !read;
-    ensure!(approved || owner.fully_enrolled(),AuthError::Unauthenticated);
-    let row=tx.query_opt("SELECT * FROM trading_connection WHERE user_id=$1 FOR UPDATE", &[&user_id.as_str()]).await?.context("Trading connection is no longer available")?;
-    ensure!(row.get::<_,String>("generation")==*generation,"Trading connection changed. Refresh before continuing.");
+    let owner=tx.query_opt("SELECT status='active' AND username IS NOT NULL AND password_hash IS NOT NULL
+        AND totp_secret_encrypted IS NOT NULL AS enrolled, auth_version FROM auth_users WHERE id=$1 FOR UPDATE",
+        &[&user_id.as_str()]).await?.ok_or(AuthError::NotFound)?;
+    ensure!(read || matches!(access,BrokerAccess::Approved{..}), "Trading mutation requires an approved execution.");
+    ensure!(!read || owner.get::<_,bool>("enrolled"),AuthError::Unauthenticated);
+    let row=tx.query_opt("SELECT generation,credentials IS NOT NULL AS connected,agent_token_hash,agent_auth_version
+        FROM trading_connection WHERE user_id=$1 FOR UPDATE", &[&user_id.as_str()]).await?.context("Trading connection is no longer available")?;
+    ensure!(row.get::<_,&str>("generation")==generation,"Trading connection changed. Refresh before continuing.");
     if !matches!(access,BrokerAccess::ConnectionSetup{..}) {
-        ensure!(row.get::<_,Option<String>>("credentials").is_some(),"Connect Trading 212 first.");
+        ensure!(row.get::<_,bool>("connected"),"Connect Trading 212 first.");
     }
     if let BrokerAccess::Agent{token_hash,..}=access {
-        ensure!(row.get::<_,Option<String>>("agent_token_hash").as_ref()==Some(token_hash)
-            && row.get::<_,Option<i64>>("agent_auth_version")==Some(owner.auth_version),"Invalid or revoked trading token.");
+        ensure!(row.get::<_,Option<&str>>("agent_token_hash")==Some(token_hash.as_str())
+            && row.get::<_,Option<i64>>("agent_auth_version")==Some(owner.get("auth_version")),"Invalid or revoked trading token.");
     }
-    if approved {
-        ensure!(tx.query_opt("SELECT 1 FROM trading_proposals WHERE user_id=$1 AND generation=$2 AND status='executing' LIMIT 1", &[&user_id.as_str(),generation]).await?.is_some(),"Approved trading execution is no longer current.");
+    Ok(())
+}
+
+/// Check after acquiring the shared budget row: the lock-owning session may
+/// have died while this separate admission session was blocked. Hold the exact
+/// proposal row through the claim and dispatch marker, serializing recovery.
+async fn execution_fence(tx: &Transaction<'_>, access: &BrokerAccess) -> anyhow::Result<()> {
+    if let BrokerAccess::Approved { user_id, generation, proposal_id, executor_pid } = access {
+        ensure!(tx.query_opt("SELECT 1 FROM trading_proposals
+            WHERE user_id=$1 AND generation=$2 AND id=$3 AND status='executing' FOR UPDATE",
+            &[&user_id.as_str(), generation, proposal_id]).await?.is_some(), "Approved trading execution is no longer current.");
+        let held: bool = tx.query_one("SELECT EXISTS (
+            SELECT 1 FROM pg_locks, hashtextextended('doughbox:trading:' || $1::text,0) AS h(lock_key)
+            WHERE locktype='advisory' AND pid=$2 AND granted AND mode='ExclusiveLock'
+            AND classid::bigint=((lock_key>>32)&4294967295) AND objid::bigint=(lock_key&4294967295) AND objsubid=1)",
+            &[&user_id.as_str(), executor_pid]).await?.get(0);
+        ensure!(held, "Approved trading execution lost its database lock.");
     }
+    Ok(())
+}
+
+async fn transition_mutation(tx: &Transaction<'_>, access: &BrokerAccess, mutation: Mutation, from: &str, to: &str) -> anyhow::Result<()> {
+    let BrokerAccess::Approved { user_id, generation, proposal_id, .. } = access else {
+        anyhow::bail!("Trading mutation requires an approved execution.");
+    };
+    let changed = match mutation {
+        Mutation::Order(index) => tx.execute("UPDATE trading_proposals
+            SET trades=jsonb_set(trades,ARRAY[($4::int)::text,'status'],to_jsonb($6::text),false)
+            WHERE user_id=$1 AND generation=$2 AND id=$3 AND status='executing' AND kind='trades'
+            AND $4>=0 AND trades->$4->>'status'=$5", &[&user_id.as_str(),generation,proposal_id,&index,&from,&to]).await?,
+        Mutation::Pie => tx.execute("UPDATE trading_proposals SET pie=jsonb_set(pie,'{status}',to_jsonb($5::text),false)
+            WHERE user_id=$1 AND generation=$2 AND id=$3 AND status='executing' AND kind='pie' AND pie->>'status'=$4",
+            &[&user_id.as_str(),generation,proposal_id,&from,&to]).await?,
+    };
+    ensure!(changed==1, "Approved trading operation is no longer current.");
     Ok(())
 }
 
@@ -135,39 +176,59 @@ impl BrokerBudget {
     }
     pub async fn authorize(&self,read:bool)->anyhow::Result<()> {
         let mut db=self.db().await?.lock().await;let tx=db.transaction().await?;
-        authority(&tx,&self.context.access,read).await?;tx.commit().await?;Ok(())
+        authority(&tx,&self.context.access,read).await?;
+        execution_fence(&tx,&self.context.access).await?;
+        tx.commit().await?;Ok(())
     }
     pub async fn admit(&self,bucket:&str,read:bool)->anyhow::Result<()> {
+        ensure!(read, "Mutation admission requires a dispatch marker.");
+        self.admit_request(bucket,None).await
+    }
+    pub(super) async fn admit_mutation(&self, mutation: Mutation) -> anyhow::Result<()> {
+        self.admit_request(match mutation { Mutation::Order(_) => "limit_order", Mutation::Pie => "pie_request" }, Some(mutation)).await
+    }
+    pub(super) async fn order_refused(&self,index:i32)->anyhow::Result<()> {
+        let mut db=self.db().await?.lock().await;let tx=db.transaction().await?;
+        execution_fence(&tx,&self.context.access).await?;
+        transition_mutation(&tx,&self.context.access,Mutation::Order(index),"submitting","pending").await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    async fn admit_request(&self,bucket:&str,mutation:Option<Mutation>)->anyhow::Result<()> {
         let spacing=spacing_millis(bucket)?;
         loop {
             let retry={
                 let mut db=self.db().await?.lock().await;let tx=db.transaction().await?;
-                authority(&tx,&self.context.access,read).await?;
+                authority(&tx,&self.context.access,mutation.is_none()).await?;
                 let scope=resolved_scope(&tx,&self.context.scope).await?;
                 tx.execute("INSERT INTO trading_rate_limit(environment,scope_kind,scope_id,bucket,interval_millis) VALUES($1,$2,$3,$4,$5)
                     ON CONFLICT(environment,scope_kind,scope_id,bucket) DO UPDATE SET interval_millis=GREATEST(trading_rate_limit.interval_millis,EXCLUDED.interval_millis)",
                     &[&scope.environment,&scope.kind,&scope.id,&bucket,&spacing]).await?;
+                execution_fence(&tx,&self.context.access).await?;
                 let claimed=tx.query_opt("UPDATE trading_rate_limit SET next_at=clock_timestamp()+interval_millis*interval '1 millisecond'
                     WHERE environment=$1 AND scope_kind=$2 AND scope_id=$3 AND bucket=$4 AND GREATEST(next_at,blocked_until)<=clock_timestamp() RETURNING 1",
                     &[&scope.environment,&scope.kind,&scope.id,&bucket]).await?.is_some();
-                let retry=if claimed {None} else {Some(remaining(&tx,&scope,bucket).await?)};
+                let retry=if claimed {
+                    if let Some(mutation)=mutation {
+                        transition_mutation(&tx,&self.context.access,mutation,"pending","submitting").await?;
+                    }
+                    None
+                } else {Some(remaining(&tx,&scope,bucket).await?)};
                 tx.commit().await?;retry
             };
             let Some(seconds)=retry else {return Ok(());};
-            if self.context.mode==AdmissionMode::Try {return Err(BrokerRateLimited{retry_after_seconds:seconds}.into());}
-            self.authorize(read).await?;
-            // Periodic authority checks do not shorten the persisted deadline.
+            if self.context.mode==AdmissionMode::Try || seconds==u64::MAX {return Err(BrokerRateLimited{retry_after_seconds:seconds}.into());}
+            // Recheck authority and claim a current slot on every wake.
             tokio::time::sleep(Duration::from_secs(seconds.min(3600))).await;
-            self.authorize(read).await?;
-            // Wakeups never reserve a future slot; compete for a current one.
         }
     }
     pub async fn observe(&self,bucket:&str,status:StatusCode,headers:&HeaderMap)->anyhow::Result<u64> {
-        let observation=header_observation(bucket,status,headers,Utc::now())?;
         let mut db=self.db().await?.lock().await;let tx=db.transaction().await?;
         // Observations intentionally do not reauthorize. A stale read still
         // consumed broker capacity and must retain its response's cooldown.
         let scope=resolved_scope(&tx,&self.context.scope).await?;
+        let now=tx.query_one("SELECT clock_timestamp()", &[]).await?.get(0);
+        let observation=header_observation(bucket,status,headers,now)?;
         tx.execute("INSERT INTO trading_rate_limit(environment,scope_kind,scope_id,bucket,interval_millis,blocked_until)
             VALUES($1,$2,$3,$4,$5,CASE WHEN $7 THEN 'infinity'::timestamptz ELSE COALESCE($6,'epoch'::timestamptz) END)
             ON CONFLICT(environment,scope_kind,scope_id,bucket) DO UPDATE SET

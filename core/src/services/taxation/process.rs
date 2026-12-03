@@ -3,6 +3,7 @@ use chrono::{DateTime, Datelike, TimeZone, Utc};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 use crate::database::models::{auth::UserId, fund_report::FundTaxReport};
 use crate::database::queries::{composite::get_active_years, fund_report::get_oekb_fund_report_by_id, fx_rate::get_exchange_rate, tax_optimization::get_tax_optimizations_by_date_range};
@@ -150,11 +151,12 @@ impl TaxEngine {
         let source = determine_source_country(event.identifier.as_deref(), &event.broker);
         // Unknown treaty/source must not silently permit an Austrian-rate foreign credit.
         let cap = source.and_then(|country| treaty_rate(country, kind)).unwrap_or(dec!(0)).min(rate);
-        let actual_percent = event.withholding_tax_percent.unwrap_or(dec!(0)).max(dec!(0));
-        let credit = gross * actual_percent.min(cap);
+        let recorded_percent = event.withholding_tax_percent.map(|p| p.max(dec!(0)));
+        // With no recorded evidence, provisionally apply no credit.
+        let credit = recorded_percent.map_or(dec!(0), |p| gross * p.min(cap));
         impact.impact_type = label.into();
         impact.taxable_amount = gross;
-        impact.recorded_withholding_tax = event.withholding_tax_percent.map(|_| gross * actual_percent);
+        impact.recorded_withholding_tax = recorded_percent.map(|p| gross * p);
         impact.withheld_tax = credit;
         // Corrections reverse prior income and tax; floor only the annual liability.
         impact.tax_liability = gross * rate - credit;
@@ -162,7 +164,12 @@ impl TaxEngine {
         impact.source_country = source.map(str::to_owned);
         impact.dtt_rate_percent = source.and_then(|country| treaty_rate(country, kind)).map(|r| r * dec!(100));
         impact.is_tax_relevant = true;
-        impact.notes = format!("Gross income EUR {}; actual recorded withholding EUR {}; estimated credit EUR {}. Gross is not increased by withholding. Source/treaty eligibility and gross-versus-net import convention require review; liability before annual loss offset.", gross, gross * actual_percent, credit);
+        write!(impact.notes, "Gross income EUR {gross}; ")?;
+        match impact.recorded_withholding_tax {
+            Some(actual) => write!(impact.notes, "actual recorded withholding EUR {actual}")?,
+            None => impact.notes.push_str("withholding unreported"),
+        }
+        write!(impact.notes, "; estimated credit EUR {credit}. Gross is not increased by withholding. Source/treaty eligibility and gross-versus-net import convention require review; liability before annual loss offset.")?;
         Ok(())
     }
 
@@ -342,6 +349,26 @@ mod tests {
         assert_eq!(engine.amounts[&2024].dividends, impact.taxable_amount);
         assert_eq!(engine.amounts[&2024].withheld_tax_dividends, impact.withheld_tax);
         assert_eq!(engine.amounts[&2024].tax_owed_dividends, impact.tax_liability);
+    }
+
+    #[tokio::test]
+    async fn unreported_income_withholding_is_not_a_recorded_zero() {
+        let mut engine = TaxEngine::new();
+        for (kind, liability) in [(EventType::Dividend, dec!(27.5)), (EventType::CashInterest, dec!(25))] {
+            let mut income = event(TradeDirection::Buy, dec!(100), dec!(1), dec!(1), "A");
+            income.event_type = kind;
+            income.direction = None;
+            for actual in [None, Some(dec!(0))] {
+                income.withholding_tax_percent = actual;
+                let impact = engine.process(&income, false).await.unwrap();
+                assert_eq!(impact.recorded_withholding_tax, actual);
+                assert_eq!(impact.withheld_tax, dec!(0));
+                assert_eq!(impact.tax_liability, liability);
+                assert!(impact.notes.contains("estimated credit EUR 0"));
+                assert_eq!(impact.notes.contains("withholding unreported"), actual.is_none());
+                assert_eq!(impact.notes.contains("actual recorded withholding EUR 0"), actual.is_some());
+            }
+        }
     }
 
     #[tokio::test]

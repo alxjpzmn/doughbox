@@ -129,6 +129,7 @@ struct Columns {
     fees: usize,
     fees_currency: Option<usize>,
     exchange_rate: usize,
+    exchange_rate_direction: Option<usize>,
     withholding: Option<usize>,
     withholding_currency: Option<usize>,
     withholding_reported: Option<usize>,
@@ -160,6 +161,7 @@ impl Columns {
             fees: required("Currency conversion fee")?,
             fees_currency: optional("Currency (Currency conversion fee)"),
             exchange_rate: required("Exchange rate")?,
+            exchange_rate_direction: optional("Exchange rate direction"),
             withholding: optional("Withholding tax"),
             withholding_currency: optional("Currency (Withholding tax)"),
             withholding_reported: optional("Withholding tax reported"),
@@ -225,7 +227,7 @@ struct ExecutionFee {
 enum NativeFinancial {
     Trade {
         isin: String, direction: String, units: Decimal, unit_price: Decimal,
-        currency: String, total_currency: String, exchange_rate: Decimal,
+        currency: String, total_currency: String, settlement_unit_price: Decimal,
     },
     Dividend { isin: String, amount: Decimal, currency: String },
     Interest { principal: &'static str, amount: Decimal, currency: String },
@@ -279,15 +281,21 @@ fn parse_supported_row(record: &StringRecord, columns: &Columns, row_number: i32
     let original_timestamp = required_text(record, columns.timestamp, "timestamp")?.to_owned();
     let date = truncate_timestamp(parse_timestamp(&original_timestamp)?);
     let mut payload = json!({"version": 1, "kind": kind, "timestamp": canonical_timestamp(date)});
+    let withholding = optional_field(record, columns.withholding)
+        .map(str::parse::<Decimal>).transpose().context("Invalid withholding tax amount")?;
     let withholding_reported = optional_field(record, columns.withholding_reported)
-        .map(str::parse::<bool>).transpose().context("Invalid withholding reporting status")?.unwrap_or(true);
+        .map(str::parse::<bool>).transpose().context("Invalid withholding reporting status")?
+        .unwrap_or(withholding.is_some());
+    if withholding_reported && withholding.is_none() {
+        bail!("Reported withholding requires an amount");
+    }
     let execution_fees: Vec<ExecutionFee> = optional_field(record, columns.execution_fees)
         .map(serde_json::from_str).transpose().context("Invalid execution fees")?.unwrap_or_default();
     for fee in &execution_fees { valid_currency(&fee.currency)?; }
     let mut evidence = Evidence {
         fees: optional_decimal(record, Some(columns.fees)),
         fees_currency: String::new(),
-        withholding: optional_decimal(record, columns.withholding),
+        withholding: withholding.unwrap_or_default(),
         withholding_reported,
         execution_fees,
         withholding_currency: String::new(),
@@ -304,8 +312,15 @@ fn parse_supported_row(record: &StringRecord, columns: &Columns, row_number: i32
             if exchange_rate <= Decimal::ZERO {
                 bail!("Exchange rate must be positive");
             }
-            // Fail an unrepresentable normalization before any enrichment requests.
-            unit_price.checked_div(exchange_rate).ok_or_else(|| anyhow!("Invalid trade exchange rate"))?;
+            let direction_of_rate = optional_field(record, columns.exchange_rate_direction).unwrap_or("divide");
+            let settlement_unit_price = match direction_of_rate {
+                "divide" => unit_price.checked_div(exchange_rate),
+                "multiply" => unit_price.checked_mul(exchange_rate),
+                _ => bail!("Invalid trade exchange rate direction"),
+            }.ok_or_else(|| anyhow!("Invalid trade exchange rate"))?;
+            payload["exchange_rate"] = json!(canonical_decimal(exchange_rate));
+            payload["exchange_rate_direction"] = json!(direction_of_rate);
+            payload["settlement_currency"] = json!(total_currency);
             evidence.fees_currency = optional_field(record, columns.fees_currency)
                 .unwrap_or(&total_currency).to_owned();
             valid_currency(&evidence.fees_currency)?;
@@ -316,7 +331,7 @@ fn parse_supported_row(record: &StringRecord, columns: &Columns, row_number: i32
             payload["units"] = json!(canonical_decimal(units));
             payload["unit_price"] = json!(canonical_decimal(unit_price));
             payload["currency"] = json!(currency);
-            NativeFinancial::Trade { isin, direction, units, unit_price, currency, total_currency, exchange_rate }
+            NativeFinancial::Trade { isin, direction, units, unit_price, currency, total_currency, settlement_unit_price }
         }
         "dividend" => {
             let isin = required_text(record, columns.isin, "ISIN")?.to_owned();
@@ -390,6 +405,7 @@ fn parse_supported_row(record: &StringRecord, columns: &Columns, row_number: i32
         }
     }
     if kind != "fx" {
+        if !evidence.withholding.is_zero() { valid_currency(&evidence.withholding_currency)?; }
         payload["withholding_tax"] = json!(canonical_decimal(evidence.withholding));
         payload["withholding_tax_currency"] = json!(evidence.withholding_currency);
         if !evidence.withholding_reported {
@@ -413,9 +429,9 @@ impl PendingRow {
         let broker = "Trading212".to_owned();
         let evidence = self.evidence;
         let financial = match self.native {
-            NativeFinancial::Trade { isin, direction, units, unit_price, currency, total_currency, exchange_rate } => {
+            NativeFinancial::Trade { isin, direction, units, unit_price, currency, total_currency, settlement_unit_price } => {
                 let eur_avg_price_per_unit = convert_amount(
-                    unit_price / exchange_rate, &date.date_naive(), &total_currency, "EUR",
+                    settlement_unit_price, &date.date_naive(), &total_currency, "EUR",
                 ).await?;
                 let mut fees = convert_amount(evidence.fees, &date.date_naive(), &evidence.fees_currency, "EUR").await?;
                 for fee in &evidence.execution_fees {
@@ -446,9 +462,10 @@ impl PendingRow {
                 })
             }
             NativeFinancial::Fx { from_amount, to_amount, from_currency, to_currency } => {
+                let fees = convert_amount(evidence.fees, &date.date_naive(), &evidence.fees_currency, "EUR").await?;
                 T212Financial::Fx(FxConversion {
                     date, broker, from_amount, to_amount, from_currency, to_currency,
-                    date_added: Utc::now(), fees: -evidence.fees,
+                    date_added: Utc::now(), fees: -fees,
                 })
             }
         };

@@ -1,0 +1,24 @@
+.ds-tax-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+  min-inline-size: 0; max-inline-size: 100%; padding: clamp(12px, 3vw, 24px);
+  border-radius: var(--ds-radius-md); background: var(--ds-background);
+  overflow-wrap: anywhere;
+}
+.ds-tax-period { font: var(--ds-type-secondary); font-variant-numeric: tabular-nums; }
+.ds-tax-period time { display: inline-block; }
+.ds-tax-summary .ds-metadata {
+  display: flex; flex-wrap: wrap; gap: 8px 24px;
+  font: var(--ds-type-secondary);
+}
+.ds-tax-summary .ds-metadata > div { display: grid; align-content: start; gap: 2px; }
+.ds-tax-summary .ds-metadata dd { text-align: start; font-variant-numeric: tabular-nums; }
+.ds-tax-summary .ds-scroll { min-inline-size: 0; }
+.ds-tax-summary .ds-table { min-width: 18rem; overflow-wrap: normal; }
+.ds-tax-summary .ds-table :is(th, td) { padding-inline: min(8px, 1.5vw); }
+.ds-tax-summary .ds-table [data-numeric] { white-space: nowrap; }
+.ds-tax-summary .ds-alert ul { padding-inline-start: 1.25em; }
+.ds-tax-download {
+  display: grid; align-items: center; justify-self: start; min-block-size: 44px; max-inline-size: 100%;
+  padding-block: 8px; font: var(--ds-type-label); overflow-wrap: anywhere;
+}
+.ds-tax-notice { color: var(--ds-text-muted); font: var(--ds-type-secondary); }

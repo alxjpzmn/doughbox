@@ -1,7 +1,7 @@
 use crate::database::db_client;
 
 pub async fn query_isin_from_symbol(symbol: &str) -> anyhow::Result<String> {
-    println!("Getting ISIN for symbol {}...", &symbol);
+    println!("Getting ISIN for symbol {symbol}...");
 
     let client = db_client().await?;
 

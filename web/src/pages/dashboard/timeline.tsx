@@ -1,6 +1,7 @@
 import useSWR from "swr";
 import { useState } from "react";
 import { format } from "date-fns";
+import { Card, DatePicker, EmptyState, Field, InlineAlert } from "@doughbox/design-system";
 import {
   AssetActivityCard,
   DividendCard,
@@ -9,29 +10,19 @@ import {
   SkeletonCard,
   TradeCard,
 } from "@/components/composite/event-card";
-import { EventType, PortfolioEvent } from "@/types/core";
-import EmptyState from "@/components/composite/empty-state";
+import { EventType, type PortfolioEvent } from "@/types/core";
 import { Disclaimer } from "@/components/composite/disclaimer";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { Calendar } from "@/components/ui/calendar";
-import { CalendarIcon } from "@phosphor-icons/react";
 import { BASE_URL, fetcher } from "@/lib/http";
 import InvestmentActivityChart from "@/components/charts/investment-activity-chart";
 import { StatementImportsPanel } from "@/components/composite/statement-imports";
 import { Trading212SyncSummary } from "@/components/composite/trading212-sync";
 
 export const Timeline = () => {
-  const [selectedDate, setSelectedDate] = useState<Date>(
-    new Date(new Date().setMonth(new Date().getMonth() - 3)),
-  );
-  const startDate = format(selectedDate, "yyyy-LL-dd");
+  const [startDate, setStartDate] = useState(() => {
+    const date = new Date();
+    date.setMonth(date.getMonth() - 3);
+    return format(date, "yyyy-LL-dd");
+  });
   const { data, isLoading, error } = useSWR<PortfolioEvent[]>(
     `${BASE_URL}/timeline?start_date=${startDate}`,
     fetcher,
@@ -41,104 +32,43 @@ export const Timeline = () => {
     <>
       <Trading212SyncSummary />
       <StatementImportsPanel />
-      <Card className="w-full flex flex-col justify-start mb-6">
-        <CardHeader>
-          <CardTitle>Start Date</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant={"outline"}
-                className={cn(
-                  "w-60 justify-start text-left font-normal",
-                  !selectedDate && "text-muted-foreground",
-                )}
-              >
-                <CalendarIcon />
-                {selectedDate ? (
-                  format(selectedDate, "PPP")
-                ) : (
-                  <span>Pick a date</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0" align="start">
-              <Calendar
-                mode="single"
-                required
-                selected={selectedDate}
-                // @ts-ignore
-                onSelect={setSelectedDate}
-              />
-            </PopoverContent>
-          </Popover>
-        </CardContent>
+      <Card className="mb-6">
+        <div className="max-w-60">
+          <Field label="Start Date">
+            <DatePicker value={startDate} required calendarLabel="Choose start date"
+              onValueChange={(date) => { if (date) setStartDate(date); }} />
+          </Field>
+        </div>
       </Card>
 
       <InvestmentActivityChart startDate={startDate} />
 
       {error ? (
-        <div role="alert" className="bg-destructive/10 text-destructive-foreground mb-6 rounded-xl border border-destructive/20 p-4 text-sm">
-          Timeline could not be loaded.
+        <div className="mb-6">
+          <InlineAlert title="Timeline could not be loaded." tone="danger" live="assertive" />
         </div>
       ) : isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Array.from({ length: 100 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
+        <div role="status" aria-label="Loading timeline" className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {Array.from({ length: 6 }, (_, index) => <SkeletonCard key={index} />)}
         </div>
       ) : data?.length === 0 ? (
-        <EmptyState />
+        <EmptyState title="No events found.">Try changing your filter or import events.</EmptyState>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {data?.map((timelineEvent: PortfolioEvent) => {
-            let identifier = timelineEvent.event_id ?? `${timelineEvent.date}${timelineEvent.identifier}${timelineEvent.units}`;
-            let eventComponent;
-            switch (timelineEvent.event_type) {
+          {data?.map((event) => {
+            const key = event.event_id ?? `${event.date}${event.identifier}${event.units}`;
+            switch (event.event_type) {
               case EventType.Trade:
-                eventComponent = (
-                  <TradeCard timelineEvent={timelineEvent} key={identifier} />
-                );
-                break;
+                return <TradeCard timelineEvent={event} key={key} />;
               case EventType.CashInterest:
-                eventComponent = (
-                  <InterestCard
-                    timelineEvent={timelineEvent}
-                    key={identifier}
-                  />
-                );
-                break;
               case EventType.ShareInterest:
               case EventType.PrivateDebtInterest:
-                eventComponent = (
-                  <InterestCard
-                    timelineEvent={timelineEvent}
-                    key={identifier}
-                  />
-                );
-                break;
+                return <InterestCard timelineEvent={event} key={key} />;
               case EventType.Dividend:
-                eventComponent = (
-                  <DividendCard
-                    timelineEvent={timelineEvent}
-                    key={identifier}
-                  />
-                );
-                break;
               case EventType.DividendAequivalent:
-                eventComponent = (
-                  <DividendCard
-                    timelineEvent={timelineEvent}
-                    key={identifier}
-                  />
-                );
-                break;
+                return <DividendCard timelineEvent={event} key={key} />;
               case EventType.FxConversion:
-                eventComponent = (
-                  <FxCard timelineEvent={timelineEvent} key={identifier} />
-                );
-                break;
+                return <FxCard timelineEvent={event} key={key} />;
               case EventType.Deposit:
               case EventType.Withdrawal:
               case EventType.PrincipalAdvance:
@@ -146,14 +76,10 @@ export const Timeline = () => {
               case EventType.OpeningBalance:
               case EventType.BalanceReconciliation:
               case EventType.Valuation:
-                eventComponent = (
-                  <AssetActivityCard timelineEvent={timelineEvent} key={identifier} />
-                );
-                break;
+                return <AssetActivityCard timelineEvent={event} key={key} />;
               default:
-                eventComponent = null;
+                return null;
             }
-            return eventComponent;
           })}
         </div>
       )}

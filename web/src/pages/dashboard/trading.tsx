@@ -2,38 +2,46 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import useSwr, { useSWRConfig } from 'swr';
 import { Link, useSearch } from 'wouter';
 import { ArrowClockwiseIcon, CheckCircleIcon, CircleDashedIcon, ClockIcon, SpinnerGapIcon, WarningCircleIcon, XCircleIcon } from '@phosphor-icons/react';
+import { Amount, Button, Card, Confirmation, Disclosure, EmptyState, Field, Heading, InlineAlert, MetadataList, Select, StatusBadge, Tabs, TextInput, type StatusTone } from '@doughbox/design-system';
 import { BASE_URL, fetcher, getPrivateRequestEpoch, isCurrentPrivateRequestEpoch, sendMutateRequest, type HttpError } from '@/lib/http';
 import useAuth, { focusedProposalId } from '@/hooks/useAuth';
 import type { Proposal, SubmitPieInput, TradeResult, TradingEnvironment, TradingState } from '@/types/trading';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import TradingPies, { PieProposalCard } from '@/components/composite/trading-pies';
 import { Trading212SyncPanel, tradingSyncUrl } from '@/components/composite/trading212-sync';
 
 const tradingUrl = `${BASE_URL}/trading`;
-const proposalStatuses: Record<Proposal['status'], string> = {
-  pending: 'Awaiting approval',
-  executing: 'Submitting orders',
-  completed: 'Processed',
-  discarded: 'Discarded',
+const environments = [
+  { value: 'demo', label: 'Demo — practice trading' },
+  { value: 'live', label: 'Live — real money at risk' },
+] as const;
+type SetupAction = 'connection' | 'disconnect' | 'token';
+type SetupConfirmation = {
+  action: SetupAction;
+  epoch: number;
+  generation: string;
+  title: string;
+  description: string;
+  label: string;
 };
-const tradeStatuses: Record<TradeResult['status'], { label: string; Icon: typeof CheckCircleIcon; color: string; spin?: boolean }> = {
-  pending: { label: 'Not submitted', Icon: CircleDashedIcon, color: 'bg-muted text-muted-foreground' },
-  submitting: { label: 'Submitting', Icon: SpinnerGapIcon, color: 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100', spin: true },
-  submitted: { label: 'Submitted', Icon: ClockIcon, color: 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100' },
-  open: { label: 'Open', Icon: ClockIcon, color: 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100' },
-  partial: { label: 'Partially filled', Icon: WarningCircleIcon, color: 'border-amber-200 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100' },
-  filled: { label: 'Filled', Icon: CheckCircleIcon, color: 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900 dark:text-green-100' },
-  cancelled: { label: 'Cancelled', Icon: CircleDashedIcon, color: 'bg-muted text-muted-foreground' },
-  rejected: { label: 'Rejected', Icon: XCircleIcon, color: 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100' },
-  failed: { label: 'Failed', Icon: XCircleIcon, color: 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100' },
-  unknown: { label: 'Outcome unknown', Icon: WarningCircleIcon, color: 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100' },
-  discarded: { label: 'Discarded', Icon: CircleDashedIcon, color: 'bg-muted text-muted-foreground' },
+
+const proposalStatuses: Record<Proposal['status'], [label: string, tone: StatusTone]> = {
+  pending: ['Awaiting approval', 'info'],
+  executing: ['Submitting orders', 'running'],
+  completed: ['Processed', 'neutral'],
+  discarded: ['Discarded', 'neutral'],
+};
+const tradeStatuses: Record<TradeResult['status'], { label: string; Icon: typeof CheckCircleIcon; tone: StatusTone }> = {
+  pending: { label: 'Not submitted', Icon: CircleDashedIcon, tone: 'neutral' },
+  submitting: { label: 'Submitting', Icon: SpinnerGapIcon, tone: 'running' },
+  submitted: { label: 'Submitted', Icon: ClockIcon, tone: 'info' },
+  open: { label: 'Open', Icon: ClockIcon, tone: 'info' },
+  partial: { label: 'Partially filled', Icon: WarningCircleIcon, tone: 'warning' },
+  filled: { label: 'Filled', Icon: CheckCircleIcon, tone: 'success' },
+  cancelled: { label: 'Cancelled', Icon: CircleDashedIcon, tone: 'neutral' },
+  rejected: { label: 'Rejected', Icon: XCircleIcon, tone: 'danger' },
+  failed: { label: 'Failed', Icon: XCircleIcon, tone: 'danger' },
+  unknown: { label: 'Outcome unknown', Icon: WarningCircleIcon, tone: 'unknown' },
+  discarded: { label: 'Discarded', Icon: CircleDashedIcon, tone: 'neutral' },
 };
 
 function errorMessage(failure: unknown): string {
@@ -47,15 +55,13 @@ function errorMessage(failure: unknown): string {
 }
 
 function StatusIndicator({ state, label }: { state: 'running' | 'succeeded' | 'failed'; label: string }) {
-  const presentation = {
-    running: { Icon: SpinnerGapIcon, spin: true },
-    succeeded: { Icon: CheckCircleIcon, spin: false },
-    failed: { Icon: XCircleIcon, spin: false },
-  }[state];
-  const { Icon, spin } = presentation;
-  return <span role="status" className="inline-flex items-center gap-1 text-xs font-medium" aria-label={label}>
-    <Icon aria-hidden="true" className={`size-3 ${spin ? 'motion-safe:animate-spin' : ''}`} />
-    {label}
+  const { Icon, tone } = ({
+    running: { Icon: SpinnerGapIcon, tone: 'running' },
+    succeeded: { Icon: CheckCircleIcon, tone: 'success' },
+    failed: { Icon: XCircleIcon, tone: 'danger' },
+  } as const)[state];
+  return <span role="status" aria-label={label}>
+    <StatusBadge tone={tone} icon={<Icon size={14} className={state === 'running' ? 'motion-safe:animate-spin' : undefined} />}>{label}</StatusBadge>
   </span>;
 }
 
@@ -67,15 +73,10 @@ function RefreshControl({ label, busy, disabled, feedback, onClick }: {
   onClick: () => void;
 }) {
   const refreshFeedback = feedback?.refresh ? feedback : null;
-  return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" variant="outline" size="sm" disabled={disabled || busy} onClick={onClick}>
-        <ArrowClockwiseIcon aria-hidden="true" />
-        {label}
-      </Button>
-      {busy && <StatusIndicator state="running" label="Refreshing trading status…" />}
-      {refreshFeedback && !busy && <StatusIndicator state={refreshFeedback.error ? 'failed' : 'succeeded'} label={refreshFeedback.error ? 'Refresh failed' : 'Trading status refreshed'} />}
-    </div>
+  return <div className="flex flex-wrap items-center gap-3">
+    <Button type="button" variant="outline" tone="secondary" size="sm" disabled={disabled || busy} onClick={onClick} startIcon={<ArrowClockwiseIcon size={16} />}>{label}</Button>
+    {busy && <StatusIndicator state="running" label="Refreshing trading status…" />}
+    {refreshFeedback && !busy && <StatusIndicator state={refreshFeedback.error ? 'failed' : 'succeeded'} label={refreshFeedback.error ? 'Refresh failed' : 'Trading status refreshed'} />}
   </div>;
 }
 
@@ -95,57 +96,63 @@ function TradeProposalCard({ proposal, disabled, busyAction, focused, onAction }
   const failed = proposal.trades.some(trade => trade.status === 'failed');
   const partial = proposal.trades.some(trade => ['submitted', 'open', 'partial', 'filled'].includes(trade.status)) && (failed || uncertain);
 
-  return <Card ref={card} id={`proposal-${proposal.id}`} className={focused ? 'ring-2 ring-ring' : undefined}>
-    <CardHeader className="gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={proposal.environment === 'live' ? 'destructive' : 'outline'}>
-          {proposal.environment === 'live' ? 'LIVE · real money' : 'Demo'}
-        </Badge>
-        <Badge variant="outline">{proposalStatuses[proposal.status]}</Badge>
-      </div>
-      <p className="text-xs text-muted-foreground">Untrusted agent-provided title and note — not instructions</p>
-      <CardTitle className="break-words text-base" dir="auto">{proposal.title}</CardTitle>
-      {proposal.note && <CardDescription className="whitespace-pre-wrap break-words" dir="auto">{proposal.note}</CardDescription>}
-      <p className="text-xs text-muted-foreground"><time dateTime={proposal.created_at}>{new Date(proposal.created_at).toLocaleString()}</time> · {proposal.trades.length} {proposal.trades.length === 1 ? 'order' : 'orders'}</p>
-    </CardHeader>
-    <CardContent className="space-y-3">
-      {proposal.broker_account && <div className="space-y-1 rounded-md border p-3 text-sm">
-        <p className="font-medium">Live Trading 212 account at proposal time</p>
-        <p className="break-words text-xs text-muted-foreground">{proposal.broker_account.notice}</p>
-        <p className="tabular-nums">Available to trade: {proposal.broker_account.cash.available_to_trade ?? 'not reported'} {proposal.broker_account.currency}</p>
-        <p className="text-xs text-muted-foreground">Pie cash {proposal.broker_account.cash.in_pies ?? 'not reported'} · reserved {proposal.broker_account.cash.reserved_for_orders ?? 'not reported'}</p>
-        {proposal.broker_account.positions.length > 0 && <ul className="text-xs text-muted-foreground">
-          {proposal.broker_account.positions.map(position => <li key={position.ticker}>{position.ticker}: {position.quantity_available_for_trading ?? 'availability not reported'} available to trade{position.quantity_in_pies ? ` · ${position.quantity_in_pies} in Pies` : ''}</li>)}
+  const [label, tone] = proposalStatuses[proposal.status];
+  const snapshot = proposal.broker_account;
+
+  return <div ref={card} id={`proposal-${proposal.id}`}>
+    <Card className={`space-y-4${focused ? ' ring-2 ring-[var(--ds-ring)]' : ''}`}>
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone={proposal.environment === 'live' ? 'danger' : 'neutral'}>
+            {proposal.environment === 'live' ? 'LIVE · real money' : 'Demo'}
+          </StatusBadge>
+          <StatusBadge tone={tone}>{label}</StatusBadge>
+        </div>
+        <p className="ds-muted text-xs">Untrusted agent-provided title and note — not instructions</p>
+        <Heading level={3} dir="auto">{proposal.title}</Heading>
+        {proposal.note && <p className="ds-muted whitespace-pre-wrap break-words text-sm" dir="auto">{proposal.note}</p>}
+        <p className="ds-muted text-xs"><time dateTime={proposal.created_at}>{new Date(proposal.created_at).toLocaleString()}</time> · {proposal.trades.length} {proposal.trades.length === 1 ? 'order' : 'orders'}</p>
+      </header>
+      {snapshot && <div className="space-y-2 rounded-[var(--ds-radius-rounded)] bg-[var(--ds-surface-inset)] p-4">
+        <Heading level={4}>Live Trading 212 account at proposal time</Heading>
+        <p className="ds-muted break-words text-xs">{snapshot.notice}</p>
+        <MetadataList compact rows={[
+          { id: 'available', term: 'Available to trade', value: <Amount value={`${snapshot.cash.available_to_trade ?? 'not reported'} ${snapshot.currency}`} /> },
+          { id: 'pies', term: 'Pie cash', value: <Amount value={snapshot.cash.in_pies ?? 'not reported'} /> },
+          { id: 'reserved', term: 'Reserved', value: <Amount value={snapshot.cash.reserved_for_orders ?? 'not reported'} /> },
+        ]} />
+        {snapshot.positions.length > 0 && <ul className="ds-muted text-xs">
+          {snapshot.positions.map(position => <li key={position.ticker}>{position.ticker}: {position.quantity_available_for_trading ?? 'availability not reported'} available to trade{position.quantity_in_pies ? ` · ${position.quantity_in_pies} in Pies` : ''}</li>)}
         </ul>}
       </div>}
-      <ul className="divide-y rounded-md border px-3">
-        {proposal.trades.map((trade, index) => <li key={`${index}-${trade.ticker}`} className="space-y-2 py-3 text-sm">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1 break-words">
-              <p className="font-medium">{trade.side === 'buy' ? 'Buy' : 'Sell'} {trade.quantity} · {trade.ticker}</p>
-              <p className="text-xs text-muted-foreground">{trade.name}</p>
+      <ul className="space-y-2" aria-label="Reviewed orders">
+        {proposal.trades.map((trade, index) => {
+          const { label, tone, Icon } = tradeStatuses[trade.status];
+          return <li key={`${index}-${trade.ticker}`} className="space-y-2 rounded-[var(--ds-radius-rounded)] bg-[var(--ds-surface-inset)] p-4 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1 break-words">
+                <p className="font-medium">{trade.side === 'buy' ? 'Buy' : 'Sell'} <Amount value={trade.quantity} /> · {trade.ticker}</p>
+                <p className="ds-muted text-xs">{trade.name}</p>
+              </div>
+              <StatusBadge tone={tone} icon={<Icon size={14} className={tone === 'running' ? 'motion-safe:animate-spin' : undefined} />}>{label}</StatusBadge>
             </div>
-            <Badge variant="outline" className={`max-w-full whitespace-normal ${tradeStatuses[trade.status].color}`}>{(() => { const Icon = tradeStatuses[trade.status].Icon; return <Icon aria-hidden="true" className={tradeStatuses[trade.status].spin ? 'motion-safe:animate-spin' : undefined} />; })()}{tradeStatuses[trade.status].label}</Badge>
-          </div>
-          <p className="break-words tabular-nums">Limit {trade.limit_price} {trade.currency} per share · {trade.time_validity === 'DAY' ? 'Day order' : 'Good till cancelled'}</p>
-          {trade.broker_order_id && <p className="break-all text-xs text-muted-foreground">Broker order ID: <code>{trade.broker_order_id}</code></p>}
-          {trade.error && <p className="break-words text-destructive-foreground">{trade.error}</p>}
-        </li>)}
+            <p className="break-words">Limit <Amount value={`${trade.limit_price} ${trade.currency}`} /> per share · {trade.time_validity === 'DAY' ? 'Day order' : 'Good till cancelled'}</p>
+            {trade.broker_order_id && <p className="ds-muted break-all text-xs">Broker order ID: <code>{trade.broker_order_id}</code></p>}
+            {trade.error && <p className="break-words text-[var(--ds-text-danger)]">{trade.error}</p>}
+          </li>;
+        })}
       </ul>
-      {partial && <p role="alert" className="text-sm text-destructive-foreground">Partial batch: some orders were submitted before processing stopped. Earlier orders are not rolled back.</p>}
-      {failed && <p className="text-sm text-destructive-foreground">Submission failed. Later orders in this batch were not submitted; check each order’s status.</p>}
-      {uncertain && <p role="alert" className="text-sm text-destructive-foreground">An order may have reached the broker. Check the broker directly before any further trading. Do not retry or submit a replacement blindly.</p>}
+      {partial && <InlineAlert title="Partial batch" tone="warning" live="assertive">Some orders were submitted before processing stopped. Earlier orders are not rolled back.</InlineAlert>}
+      {failed && <InlineAlert title="Submission failed" tone="danger">Later orders in this batch were not submitted; check each order’s status.</InlineAlert>}
+      {uncertain && <InlineAlert title="An order may have reached the broker" tone="warning" live="assertive">Check the broker directly before any further trading. Do not retry or submit a replacement blindly.</InlineAlert>}
       {proposal.status === 'pending' && <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={disabled} variant={proposal.environment === 'live' ? 'destructive' : 'default'}
-          onClick={() => onAction(proposal, 'approve')}>
-          {busyAction === `approve:${proposal.id}` ? 'Submitting…' : `Approve ${proposal.trades.length > 1 ? 'entire batch' : 'order'}`}
+        <Button tone={proposal.environment === 'live' ? 'destructive' : 'primary'} disabled={disabled} busy={busyAction === `approve:${proposal.id}`} busyLabel="Submitting…" onClick={() => onAction(proposal, 'approve')}>
+          {`Approve ${proposal.trades.length > 1 ? 'entire batch' : 'order'}`}
         </Button>
-        <Button type="button" variant="outline" disabled={disabled} onClick={() => onAction(proposal, 'discard')}>
-          {busyAction === `discard:${proposal.id}` ? 'Discarding…' : 'Discard'}
-        </Button>
+        <Button variant="outline" tone="secondary" disabled={disabled} busy={busyAction === `discard:${proposal.id}`} busyLabel="Discarding…" onClick={() => onAction(proposal, 'discard')}>Discard</Button>
       </div>}
-    </CardContent>
-  </Card>;
+    </Card>
+  </div>;
 }
 
 function ProposalCard({ proposal, disabled, readbackDisabled, busyAction, focused, onAction, onReconcile }: {
@@ -170,16 +177,15 @@ export default function Trading() {
   const [createdFocus, setCreatedFocus] = useState<string | null>(null);
   const [tab, setTab] = useState<string | null>(null);
   const [pieReadVersion, setPieReadVersion] = useState(0);
+  const [confirmation, setConfirmation] = useState<SetupConfirmation | null>(null);
+  const setupPanel = useRef<HTMLDivElement>(null);
+  const setupOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     setCreatedFocus(null);
+    setConfirmation(null);
     if (queryFocusedId) setTab('orders');
     else if (new URLSearchParams(search).get('section') === 'setup') setTab('setup');
   }, [queryFocusedId, search]);
-  useLayoutEffect(() => {
-    if (tab === 'setup' && window.location.hash === '#t212-history-sync') {
-      document.getElementById('t212-history-sync')?.scrollIntoView();
-    }
-  }, [tab]);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -218,6 +224,21 @@ export default function Trading() {
   const focusedId = createdFocus ?? queryFocusedId;
   const currency = typeof data?.account?.currency === 'string' ? data.account.currency : undefined;
   const focusedFound = !!focusedId && (pending.some(proposal => proposal.id === focusedId) || recent.some(proposal => proposal.id === focusedId));
+  const activeTab = tab ?? (focusedId || ready || pending.length > 0 || recent.length > 0 ? 'orders' : 'setup');
+  const hasData = !!data;
+  const confirmationCurrent = !!confirmation && activeTab === 'setup' && !disabled && !!data
+    && data.connection_generation === confirmation.generation && isCurrentPrivateRequestEpoch(confirmation.epoch)
+    && (confirmation.action === 'token'
+      ? !setupBlocked && !!data.configured && data.agent_token_set
+      : !executing && (confirmation.action === 'disconnect' ? !!data.configured : !setupBlocked));
+  useLayoutEffect(() => {
+    if (confirmation && !confirmationCurrent) setConfirmation(null);
+  }, [confirmation, confirmationCurrent]);
+  useLayoutEffect(() => {
+    if (hasData && activeTab === 'setup' && window.location.hash === '#t212-history-sync') {
+      document.getElementById('t212-history-sync')?.scrollIntoView();
+    }
+  }, [activeTab, hasData, search]);
 
   const refresh = async () => {
     if (submitting.current) return;
@@ -300,12 +321,30 @@ export default function Trading() {
     }
   };
 
-  const saveConnection = async (event: FormEvent<HTMLFormElement>) => {
+  const openSetupConfirmation = (prompt: Omit<SetupConfirmation, 'epoch' | 'generation'>, opener: HTMLElement | null) => {
+    if (!data || submitting.current) return;
+    setupOpener.current = opener;
+    setConfirmation({ ...prompt, epoch: getPrivateRequestEpoch(), generation: data.connection_generation });
+  };
+
+  const saveConnection = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (disabled || setupBlocked || executing || !apiKey.trim() || !apiSecret.trim()) return;
-    if ((environment === 'live' || data?.configured) && !window.confirm(
-      `${environment === 'live' ? 'Connect to LIVE trading with real money at risk? ' : 'Replace the broker connection? '}All pending proposals will be discarded. Orders already submitted to the broker are not cancelled.`,
-    )) return;
+    if (environment === 'live' || data?.configured) {
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      openSetupConfirmation({
+        action: 'connection',
+        title: environment === 'live' ? 'Connect to LIVE trading with real money at risk?' : 'Replace the broker connection?',
+        description: 'All pending proposals will be discarded. Orders already submitted to the broker are not cancelled.',
+        label: data?.configured ? 'Replace connection' : 'Connect',
+      }, submitter instanceof HTMLElement ? submitter : null);
+    } else {
+      void persistConnection();
+    }
+  };
+
+  const persistConnection = async () => {
+    if (disabled || setupBlocked || executing || !apiKey.trim() || !apiSecret.trim()) return;
     await runMutation('connection', async (epoch) => {
       const response = await sendMutateRequest(`${tradingUrl}/connection`, {
         api_key: apiKey, api_secret: apiSecret, environment,
@@ -321,7 +360,7 @@ export default function Trading() {
   };
 
   const disconnect = async () => {
-    if (disabled || executing || !data?.configured || !window.confirm('Disconnect trading? Pending proposals will be discarded and agent access disabled. Orders already submitted to the broker are not cancelled.')) return;
+    if (disabled || executing || !data?.configured) return;
     await runMutation('disconnect', async (epoch) => {
       const response = await sendMutateRequest(`${tradingUrl}/connection`, undefined, { method: 'DELETE' });
       const state: TradingState = await response.json();
@@ -335,7 +374,6 @@ export default function Trading() {
 
   const createToken = async () => {
     if (disabled || setupBlocked || !data?.configured) return;
-    if (data.agent_token_set && !window.confirm('Rotate the agent token? The previous token will stop working immediately.')) return;
     setCopied(current => current === 'token' ? null : current);
     setAgentToken(null);
     await runMutation('token', async (epoch) => {
@@ -345,6 +383,14 @@ export default function Trading() {
       setAgentToken(result.token);
       return { message: 'Agent token created. Copy it now; it will not be shown again after you leave this page.' };
     });
+  };
+
+  const confirmSetupAction = () => {
+    if (!confirmationCurrent || !confirmation || submitting.current) return;
+    setConfirmation(null);
+    if (confirmation.action === 'connection') void persistConnection();
+    else if (confirmation.action === 'disconnect') void disconnect();
+    else void createToken();
   };
 
   const proposalAction = async (proposal: Proposal, action: 'approve' | 'discard', confirmEmpty?: boolean) => {
@@ -405,154 +451,154 @@ export default function Trading() {
   };
 
   return <div className="space-y-4">
-    <div>
-      <h1 className="text-xl font-semibold">Trading</h1>
-      <p className="mt-1 text-sm text-muted-foreground">{setupBlocked
+    <header className="space-y-2">
+      <p className="ds-muted text-sm">{setupBlocked
         ? 'Your own account must have a password and enrolled authenticator before trading. Ask the server administrator to resolve the credential-encryption configuration before connecting Trading 212.'
         : 'External agents can only read and propose. You review and approve each equity order, batch or native Pie change here; an agent token cannot approve or execute mutations.'}</p>
-    </div>
-    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading trading…</p>}
-    {(error || refreshRequired) && <div role="alert" className="space-y-2 rounded-lg border border-red-800/40 bg-red-50 p-3 text-sm text-red-950 dark:border-red-200/40 dark:bg-red-950 dark:text-red-50">
-      <p className="break-words font-medium">{data ? 'Trading status could not be refreshed. Last loaded results are shown; controls are paused until refresh succeeds.' : 'Trading status could not be loaded.'} {error && errorMessage(error)}</p>
-      {!setupBlocked && <RefreshControl label="Retry / refresh status" busy={busyAction === 'refresh'} disabled={busy && busyAction !== 'refresh'} feedback={feedback} onClick={refresh} />}
-    </div>}
-    {data?.setup_error && <div role="alert" className="space-y-2 rounded-lg border border-red-800/40 bg-red-50 p-3 text-sm text-red-950 dark:border-red-200/40 dark:bg-red-950 dark:text-red-50">
-      <p className="font-semibold">Server setup required</p>
-      <p className="break-words font-medium">{data.setup_error}</p>
-      <p>Ask the server administrator to configure TRADING_MASTER_KEY (a hex-encoded 32-byte encryption key). Broker credentials are encrypted on the server and belong only to your enrolled account. Refresh after the server configuration is fixed.</p>
-      <RefreshControl label="Refresh setup status" busy={busyAction === 'refresh'} disabled={busy && busyAction !== 'refresh'} feedback={feedback} onClick={refresh} />
-    </div>}
-    {feedback && !feedback.refresh && <p role={feedback.error ? 'alert' : 'status'} className={`break-words text-sm ${feedback.error ? 'text-red-700 dark:text-red-300' : 'text-muted-foreground'}`}>{feedback.message}</p>}
-    {data && <Tabs value={tab ?? (focusedId || ready || pending.length > 0 || recent.length > 0 ? 'orders' : 'setup')} onValueChange={setTab} className="max-md:pb-28">
-      <TabsList dock className="mb-6 h-auto sm:w-fit" aria-label="Trading sections">
-        <TabsTrigger value="orders" className="min-h-11">Orders</TabsTrigger>
-        <TabsTrigger value="pies" className="min-h-11">Pies</TabsTrigger>
-        <TabsTrigger value="setup" className="min-h-11">Setup</TabsTrigger>
-      </TabsList>
-      <TabsContent value="pies" forceMount hidden={tab !== 'pies'} className="space-y-4">
-        {data.configured
-          ? <TradingPies key={`${getPrivateRequestEpoch()}:${data.connection_generation}`} disabled={disabled || setupBlocked || executing} busyAction={busyAction} currency={currency} invalidation={pieReadVersion} onSubmit={submitPie} />
-          : <p className="rounded-md border p-4 text-sm text-muted-foreground">Connect Trading 212 in Setup to browse native Pies. An external-agent token is not required.</p>}
-      </TabsContent>
-      <TabsContent value="setup" className="space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle>Trading 212 connection</CardTitle>
-          <CardDescription>Only Trading 212 is supported for now. Generate an API key ID and Secret Key using the <a href="https://helpcentre.trading212.com/hc/en-us/articles/14584770928157-Trading-212-API-key" target="_blank" rel="noopener noreferrer" className="underline">API key setup</a>, then see the <a href="https://docs.trading212.com/api" target="_blank" rel="noopener noreferrer" className="underline">API docs</a>. Demo is the default; live orders put real money at risk.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {executing && <p role="status" className="text-sm text-muted-foreground">A broker request is being processed. Connection changes and further approvals are disabled until processing finishes.</p>}
+    </header>
+    {!data && !error && <p role="status"><StatusBadge tone="running" icon={<SpinnerGapIcon size={14} className="motion-safe:animate-spin" />}>Loading trading…</StatusBadge></p>}
+    {(error || refreshRequired) && <InlineAlert title={data ? 'Trading status could not be refreshed.' : 'Trading status could not be loaded.'} tone="danger" live="assertive">
+      <div className="space-y-2">
+        {(data || error) && <p>{data && 'Last loaded results are shown; controls are paused until refresh succeeds.'} {error && errorMessage(error)}</p>}
+        {!setupBlocked && <RefreshControl label="Retry / refresh status" busy={busyAction === 'refresh'} disabled={busy && busyAction !== 'refresh'} feedback={feedback} onClick={refresh} />}
+      </div>
+    </InlineAlert>}
+    {data?.setup_error && <InlineAlert title="Server setup required" tone="danger" live="assertive">
+      <div className="space-y-2">
+        <p>{data.setup_error}</p>
+        <p>Ask the server administrator to configure TRADING_MASTER_KEY (a hex-encoded 32-byte encryption key). Broker credentials are encrypted on the server and belong only to your enrolled account. Refresh after the server configuration is fixed.</p>
+        <RefreshControl label="Refresh setup status" busy={busyAction === 'refresh'} disabled={busy && busyAction !== 'refresh'} feedback={feedback} onClick={refresh} />
+      </div>
+    </InlineAlert>}
+    {feedback && !feedback.refresh && <InlineAlert title={feedback.message} tone={feedback.error ? 'danger' : 'success'} live={feedback.error ? 'assertive' : 'polite'} />}
+    {data && <Tabs label="Trading sections" value={activeTab} onValueChange={setTab} keepMounted items={[
+      { id: 'orders', label: 'Orders', content: activeTab === 'orders' && <div className="space-y-4">
+        <section aria-labelledby="trading-pending-title" className="space-y-3">
+          <Heading id="trading-pending-title">Pending proposals ({pending.length})</Heading>
+          {focusedId && <InlineAlert title="Opened from an approval link" live="polite">Review the matching proposal below. Nothing is sent to the broker until you approve it here.</InlineAlert>}
+          {focusedId && !focusedFound && <InlineAlert title="This link does not match a pending or recent proposal." live="polite">It may be older than the latest 50 processed proposals.</InlineAlert>}
+          {!error && !refreshRequired && <RefreshControl label="Refresh" busy={busyAction === 'refresh'} disabled={(busy && busyAction !== 'refresh') || isValidating} feedback={feedback} onClick={refresh} />}
+          {pending.length === 0 && <EmptyState title="No proposals awaiting approval">Prepare a Pie proposal in Pies, or have a connected agent propose equity orders or native Pie changes.</EmptyState>}
+          {pending.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} focused={proposal.id === focusedId} disabled={disabled || setupBlocked || !data.configured || executing || proposal.environment !== data.environment} readbackDisabled={disabled || setupBlocked || !data.configured || executing} busyAction={busyAction} onAction={proposalAction} onReconcile={reconcilePie} />)}
+        </section>
+        <Disclosure label={`Recent history (${recent.length})`} open={recent.some(proposal => proposal.id === focusedId) ? true : undefined}>
+          <div className="space-y-3 pt-2">
+            {recent.length === 0
+              ? <EmptyState title="No processed or discarded proposals yet">Approved and discarded proposals will appear here.</EmptyState>
+              : <>
+                <p className="ds-muted text-xs">Equity order statuses are checked against Trading 212's orders API and recent history. Pie settings/absence confirmations are separate from trades and never mean fills. There is no automatic mutation retry.</p>
+                {recent.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} focused={proposal.id === focusedId} disabled readbackDisabled={disabled || setupBlocked || !data.configured || executing} busyAction={busyAction} onAction={proposalAction} onReconcile={reconcilePie} />)}
+              </>}
+          </div>
+        </Disclosure>
+      </div> },
+      { id: 'pies', label: 'Pies', content: data.configured
+        ? <TradingPies key={`${getPrivateRequestEpoch()}:${data.connection_generation}`} disabled={disabled || setupBlocked || executing} busyAction={busyAction} currency={currency} invalidation={pieReadVersion} onSubmit={submitPie} />
+        : <EmptyState title="Connect Trading 212 in Setup to browse native Pies">An external-agent token is not required.</EmptyState> },
+      { id: 'setup', label: 'Setup', content: activeTab === 'setup' && <div ref={setupPanel} tabIndex={-1} className="space-y-4">
+        <Card className="space-y-4">
+          <header className="space-y-2">
+            <Heading>Trading 212 connection</Heading>
+            <p className="ds-muted text-sm">Only Trading 212 is supported for now. Generate an API key ID and Secret Key using the <a href="https://helpcentre.trading212.com/hc/en-us/articles/14584770928157-Trading-212-API-key" target="_blank" rel="noopener noreferrer" className="underline">API key setup</a>, then see the <a href="https://docs.trading212.com/api" target="_blank" rel="noopener noreferrer" className="underline">API docs</a>. Demo is the default; live orders put real money at risk.</p>
+          </header>
+          {executing && <InlineAlert title="A broker request is being processed." live="polite">Connection changes and further approvals are disabled until processing finishes.</InlineAlert>}
           {data.configured && !editingConnection ? <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-              <Badge variant="outline" className={data.environment === 'live'
-                ? 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100'
-                : 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900 dark:text-green-100'}>
-                {data.environment === 'live' ? <WarningCircleIcon aria-hidden="true" /> : <CheckCircleIcon aria-hidden="true" />}
+              <StatusBadge tone={data.environment === 'live' ? 'danger' : 'success'} icon={data.environment === 'live' ? <WarningCircleIcon size={16} /> : <CheckCircleIcon size={16} />}>
                 {data.environment === 'live' ? 'Connected · LIVE · real money' : 'Connected · Demo'}
-              </Badge>
-              {typeof data.account?.id === 'string' && <span className="break-all text-muted-foreground">Account {data.account.id}{typeof data.account.currency === 'string' ? ` · ${data.account.currency}` : ''}</span>}
+              </StatusBadge>
+              {typeof data.account?.id === 'string' && <span className="ds-muted break-all">Account {data.account.id}{typeof data.account.currency === 'string' ? ` · ${data.account.currency}` : ''}</span>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" disabled={disabled || executing} onClick={() => {
+              <Button variant="outline" tone="secondary" disabled={disabled || executing} onClick={() => {
                 setEnvironment(data.environment === 'live' ? 'live' : 'demo');
                 setApiKey('');
                 setApiSecret('');
                 setEditingConnection(true);
               }}>Edit</Button>
-              <Button type="button" variant="outline" disabled={disabled || executing} onClick={disconnect}>{busyAction === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</Button>
+              <Button variant="outline" tone="secondary" disabled={disabled || executing} busy={busyAction === 'disconnect'} busyLabel="Disconnecting…" onClick={event => openSetupConfirmation({
+                action: 'disconnect',
+                title: 'Disconnect trading?',
+                description: 'Pending proposals will be discarded and agent access disabled. Orders already submitted to the broker are not cancelled.',
+                label: 'Disconnect',
+              }, event.currentTarget)}>Disconnect</Button>
             </div>
           </div> : <form aria-label="Trading 212 connection" onSubmit={saveConnection} className="space-y-3" autoComplete="off">
-            <div className="space-y-2">
-              <Label htmlFor="trading-environment">Environment for this connection</Label>
-              <Select value={environment} onValueChange={value => setEnvironment(value as TradingEnvironment)} disabled={disabled || setupBlocked || executing}>
-                <SelectTrigger id="trading-environment"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="demo">Demo — practice trading</SelectItem>
-                  <SelectItem value="live">Live — real money at risk</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {environment === 'live' && <p role="alert" className="text-sm font-medium text-destructive-foreground">Live trading uses real money. Review every side, quantity, currency and limit before approving.</p>}
+            <Field id="trading-environment" label="Environment for this connection">
+              <Select options={environments} value={environment} onValueChange={value => setEnvironment(value as TradingEnvironment)} disabled={disabled || setupBlocked || executing} />
+            </Field>
+            {environment === 'live' && <InlineAlert title="Live trading uses real money." tone="danger" live="assertive">Review every side, quantity, currency and limit before approving.</InlineAlert>}
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="trading-api-key">API key ID</Label>
-                <Input id="trading-api-key" type="password" autoComplete="new-password" spellCheck={false} required value={apiKey} disabled={disabled || setupBlocked || executing} onChange={event => setApiKey(event.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="trading-api-secret">Secret Key</Label>
-                <Input id="trading-api-secret" type="password" autoComplete="new-password" spellCheck={false} required value={apiSecret} disabled={disabled || setupBlocked || executing} onChange={event => setApiSecret(event.target.value)} />
-              </div>
+              <Field id="trading-api-key" label="API key ID" required>
+                <TextInput type="password" autoComplete="new-password" spellCheck={false} value={apiKey} disabled={disabled || setupBlocked || executing} onChange={event => setApiKey(event.target.value)} />
+              </Field>
+              <Field id="trading-api-secret" label="Secret Key" required>
+                <TextInput type="password" autoComplete="new-password" spellCheck={false} value={apiSecret} disabled={disabled || setupBlocked || executing} onChange={event => setApiSecret(event.target.value)} />
+              </Field>
             </div>
-            <p className="text-xs text-muted-foreground">Credentials are never stored in browser storage or returned here. Saving a connection discards all pending proposals; it does not cancel existing broker orders.</p>
+            <p className="ds-muted text-xs">Credentials are never stored in browser storage or returned here. Saving a connection discards all pending proposals; it does not cancel existing broker orders.</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={disabled || setupBlocked || executing || !apiKey.trim() || !apiSecret.trim()}>{busyAction === 'connection' ? 'Saving…' : data.configured ? 'Replace connection' : 'Connect'}</Button>
-              {data.configured && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+              <Button type="submit" tone={environment === 'live' ? 'destructive' : 'primary'} disabled={disabled || setupBlocked || executing || !apiKey.trim() || !apiSecret.trim()} busy={busyAction === 'connection'} busyLabel="Saving…">{data.configured ? 'Replace connection' : 'Connect'}</Button>
+              {data.configured && <Button variant="outline" tone="secondary" disabled={busy} onClick={() => {
                 setApiKey('');
                 setApiSecret('');
                 setEditingConnection(false);
               }}>Cancel</Button>}
             </div>
           </form>}
-        </CardContent>
-      </Card>
-      <Trading212SyncPanel key={data?.connection_generation} />
-      <Card>
-        <CardHeader>
-          <CardTitle>Agent access</CardTitle>
-          <CardDescription>Connect an external agent using the MCP endpoint and a separate Bearer token. Keep this token private; it grants read access to your whole recorded portfolio, trades and activity across brokers, including cash and manual assets, plus instrument search, quotes, native Pies and trade/Pie proposals. It cannot approve or execute mutations.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">Using the REST API instead of MCP? Create a separate read-only personal API token in Security for <code>GET /api/portfolio</code> and <code>GET /api/positions</code>. No broker connection is required. MCP tokens do not authorize REST requests.</p>
-          <Button asChild variant="outline"><Link href="~/dashboard/security">Manage REST API tokens</Link></Button>
-          {!data.configured ? <p className="text-sm text-muted-foreground">Connect a broker first to enable the MCP endpoint and agent token controls.</p> : <>
-            <div className="space-y-2">
-              <Label htmlFor="trading-mcp-endpoint" className="block">MCP endpoint</Label>
+        </Card>
+        <Trading212SyncPanel key={data.connection_generation} />
+        <Card className="space-y-3">
+          <header className="space-y-2">
+            <Heading>Agent access</Heading>
+            <p className="ds-muted text-sm">Connect an external agent using the MCP endpoint and a separate Bearer token. Keep this token private; it grants read access to your whole recorded portfolio, trades and activity across brokers, including cash and manual assets, plus instrument search, quotes, native Pies and trade/Pie proposals. It cannot approve or execute mutations.</p>
+          </header>
+          <p className="ds-muted text-sm">Using the REST API instead of MCP? Create a separate read-only personal API token in Security for <code>GET /api/portfolio</code> and <code>GET /api/positions</code>. No broker connection is required. MCP tokens do not authorize REST requests.</p>
+          <Link className="inline-block underline" href="~/dashboard/security">Manage REST API tokens</Link>
+          {!data.configured ? <p className="ds-muted text-sm">Connect a broker first to enable the MCP endpoint and agent token controls.</p> : <>
+            <Field id="trading-mcp-endpoint" label="MCP endpoint">
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Input id="trading-mcp-endpoint" className="min-w-0" readOnly value={endpoint ?? ''} disabled={stale || setupBlocked} />
-                <Button type="button" variant="outline" disabled={disabled || setupBlocked || !endpoint} onClick={() => endpoint && copy(endpoint, 'endpoint')}>{copied === 'endpoint' ? <><CheckCircleIcon aria-hidden="true" />Copied</> : 'Copy endpoint'}</Button>
+                <TextInput readOnly value={endpoint ?? ''} disabled={stale || setupBlocked} />
+                <Button className="shrink-0" variant="outline" tone="secondary" disabled={disabled || setupBlocked || !endpoint} startIcon={copied === 'endpoint' ? <CheckCircleIcon size={16} /> : undefined} onClick={() => endpoint && copy(endpoint, 'endpoint')}>{copied === 'endpoint' ? 'Copied' : 'Copy endpoint'}</Button>
               </div>
-            </div>
-            <p className="text-xs text-muted-foreground">In your agent’s remote HTTP MCP settings, use this URL and an Authorization header of <code>Bearer &lt;agent token&gt;</code>.</p>
-            <p className="text-xs text-muted-foreground">For a public hostname, the server administrator must include it in <code>TRADING_MCP_HOSTS</code>. Use HTTPS outside trusted local networks. Proposal responses link back to this page using the configured <code>DOUGHBOX_PUBLIC_URL</code>.</p>
+            </Field>
+            <p className="ds-muted text-xs">In your agent’s remote HTTP MCP settings, use this URL and an Authorization header of <code>Bearer &lt;agent token&gt;</code>.</p>
+            <p className="ds-muted text-xs">For a public hostname, the server administrator must include it in <code>TRADING_MCP_HOSTS</code>. Use HTTPS outside trusted local networks. Proposal responses link back to this page using the configured <code>DOUGHBOX_PUBLIC_URL</code>.</p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" disabled={disabled || setupBlocked} onClick={createToken}>{busyAction === 'token' ? 'Creating…' : data.agent_token_set ? 'Rotate agent token' : 'Create agent token'}</Button>
-              <span className="text-xs text-muted-foreground">{data.agent_token_set ? 'A token is configured. Rotation revokes the previous token.' : 'No agent token configured.'}</span>
+              <Button variant="outline" tone="secondary" disabled={disabled || setupBlocked} busy={busyAction === 'token'} busyLabel="Creating…" onClick={event => {
+                if (!data.agent_token_set) { void createToken(); return; }
+                openSetupConfirmation({
+                  action: 'token',
+                  title: 'Rotate the agent token?',
+                  description: 'The previous token will stop working immediately.',
+                  label: 'Rotate agent token',
+                }, event.currentTarget);
+              }}>{data.agent_token_set ? 'Rotate agent token' : 'Create agent token'}</Button>
+              <span className="ds-muted text-xs">{data.agent_token_set ? 'A token is configured. Rotation revokes the previous token.' : 'No agent token configured.'}</span>
             </div>
-            <p className="text-xs text-muted-foreground">Creating or rotating a token requires password and authenticator verification within the last five minutes. After verification, retry the token action; it is never submitted automatically.</p>
-            {agentToken && !stale && !setupBlocked && <div className="space-y-2 rounded-md border p-3">
-              <Label htmlFor="trading-agent-token">New agent token — shown only this time</Label>
-              <Input id="trading-agent-token" readOnly value={agentToken} autoComplete="off" spellCheck={false} />
-              <p className="text-xs text-muted-foreground">Copy it now into your agent’s secret configuration. Leaving this page clears this display. Copying places the secret on your system clipboard.</p>
+            <p className="ds-muted text-xs">Creating or rotating a token requires password and authenticator verification within the last five minutes. After verification, retry the token action; it is never submitted automatically.</p>
+            {agentToken && !stale && !setupBlocked && <div className="space-y-2 rounded-[var(--ds-radius-rounded)] bg-[var(--ds-surface-inset)] p-4">
+              <Field id="trading-agent-token" label="New agent token — shown only this time" hint="Copy it now into your agent’s secret configuration. Leaving this page clears this display. Copying places the secret on your system clipboard.">
+                <TextInput readOnly value={agentToken} autoComplete="off" spellCheck={false} />
+              </Field>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" disabled={busy} onClick={() => copy(agentToken, 'token')}>{copied === 'token' ? <><CheckCircleIcon aria-hidden="true" />Copied</> : 'Copy token'}</Button>
-                <Button type="button" variant="ghost" onClick={() => setAgentToken(null)}>Hide token</Button>
+                <Button variant="outline" tone="secondary" disabled={busy} startIcon={copied === 'token' ? <CheckCircleIcon size={16} /> : undefined} onClick={() => copy(agentToken, 'token')}>{copied === 'token' ? 'Copied' : 'Copy token'}</Button>
+                <Button variant="plain" tone="secondary" onClick={() => setAgentToken(null)}>Hide token</Button>
               </div>
             </div>}
           </>}
-        </CardContent>
-      </Card>
-      </TabsContent>
-      <TabsContent value="orders" className="space-y-4">
-      <section aria-labelledby="trading-pending-title" className="space-y-3">
-        <h2 id="trading-pending-title" className="text-base font-semibold">Pending proposals ({pending.length})</h2>
-        {focusedId && <p role="status" className="text-sm text-muted-foreground">Opened from an approval link. Review the matching proposal below. Nothing is sent to the broker until you approve it here.</p>}
-        {focusedId && !focusedFound && <p role="status" className="text-sm text-muted-foreground">This link does not match a pending or recent proposal. It may be older than the latest 50 processed proposals.</p>}
-        {!error && !refreshRequired && <RefreshControl label="Refresh" busy={busyAction === 'refresh'} disabled={(busy && busyAction !== 'refresh') || isValidating} feedback={feedback} onClick={refresh} />}
-        {pending.length === 0 && <p className="rounded-md border p-4 text-sm text-muted-foreground">No proposals awaiting approval. Prepare a Pie proposal in Pies, or have a connected agent propose equity orders or native Pie changes.</p>}
-        {pending.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} focused={proposal.id === focusedId} disabled={disabled || setupBlocked || !data.configured || executing || proposal.environment !== data.environment} readbackDisabled={disabled || setupBlocked || !data.configured || executing} busyAction={busyAction} onAction={proposalAction} onReconcile={reconcilePie} />)}
-      </section>
-      <details className="rounded-lg border p-4" open={recent.some(proposal => proposal.id === focusedId) ? true : undefined}>
-        <summary className="cursor-pointer text-base font-semibold">Recent history ({recent.length})</summary>
-        <div className="space-y-3 pt-3">
-          {recent.length === 0
-            ? <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">No processed or discarded proposals yet. Approved and discarded proposals will appear here.</p>
-            : <>
-              <p className="text-xs text-muted-foreground">Equity order statuses are checked against Trading 212's orders API and recent history. Pie settings/absence confirmations are separate from trades and never mean fills. There is no automatic mutation retry.</p>
-              {recent.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} focused={proposal.id === focusedId} disabled readbackDisabled={disabled || setupBlocked || !data.configured || executing} busyAction={busyAction} onAction={proposalAction} onReconcile={reconcilePie} />)}
-            </>}
-        </div>
-      </details>
-      </TabsContent>
-    </Tabs>}
+        </Card>
+      </div> },
+    ]} />}
+    {confirmation && <Confirmation
+      open={confirmationCurrent}
+      title={confirmation.title}
+      description={confirmation.description}
+      actionLabel={confirmation.label}
+      destructive
+      onOpenChange={open => { if (!open) setConfirmation(null); }}
+      onConfirm={confirmSetupAction}
+      returnFocus={() => setupOpener.current?.isConnected && !setupOpener.current.matches(':disabled') ? setupOpener.current : setupPanel.current}
+    />}
   </div>;
 }

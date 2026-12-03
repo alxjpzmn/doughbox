@@ -27,8 +27,8 @@ pub async fn status(user_id: &UserId) -> anyhow::Result<StatementImportsStatus> 
     statement_import::list(user_id, &db_client().await?).await
 }
 
-pub async fn enqueue(user_id: &UserId, files: &[StatementImportFile]) -> anyhow::Result<StatementImportsStatus> {
-    statement_import::enqueue(user_id, &mut db_client().await?, files).await
+pub async fn enqueue(user_id: &UserId, files: &[StatementImportFile], selected_account: Option<&str>) -> anyhow::Result<StatementImportsStatus> {
+    statement_import::enqueue(user_id, &mut db_client().await?, files, selected_account).await
 }
 
 /// The API owns this worker, not the browser or an individual upload request.
@@ -73,14 +73,15 @@ async fn worker(mut stop: watch::Receiver<bool>) {
 }
 
 async fn run_session(stop: watch::Receiver<bool>) -> anyhow::Result<()> {
-    let (db, connection) = db_connection().await?;
-    tokio::pin!(connection);
+    let (db, mut connection) = db_connection().await?;
     let (lost, receiver) = watch::channel(false);
     let session = run_locked_session(&db, stop, receiver);
     tokio::pin!(session);
     tokio::select! {
         biased;
         _ = &mut connection => {
+            // Release pending query senders before joining a session waiting on one.
+            drop(connection);
             // Dropping a blocking task's handle would NOT stop its parser.
             // Signal cancellation and join it before this session can return.
             let _ = lost.send(true);
@@ -171,7 +172,7 @@ fn spawn_parser(file: ClaimedStatementImport) -> ParserTask {
             if *cancelled.borrow() { return ImportOutcome::Interrupted; }
             let context = StatementImportContext {
                 statement_job_id: Some(file.id.to_string()),
-                trading212_account_id: file.trading212_account_id.clone(),
+                trading212_account_id: file.trading212_account_id,
             };
             tokio::select! {
                 biased;

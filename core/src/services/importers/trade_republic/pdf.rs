@@ -70,7 +70,7 @@ id: String,
 interaction: InteractionMode,) -> anyhow::Result<()> { let existing_trade = find_similar_trade(user_id, &trade).await?;
 
 if let Some(existing_trade) = existing_trade {
-    if existing_trade.hash != hash_string(&format!("{}{}", &trade.broker, id.as_str()))
+    if existing_trade.hash != hash_string(&format!("{}{}", trade.broker, id.as_str()))
         && require_import_confirmation(&trade, interaction)?
     {
         add_trade_to_db(user_id, trade, Some(id)).await?;

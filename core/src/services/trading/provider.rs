@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Number, Value};
 
 use crate::services::shared::{env::get_env_variable, secrets};
-use super::rate_limits::{self, BrokerBudget, BrokerRateLimited, BrokerRequestContext};
+use super::rate_limits::{self, BrokerBudget, BrokerRateLimited, BrokerRequestContext, Mutation};
 
 pub mod pies;
 pub mod account;
@@ -210,6 +210,16 @@ impl BrokerClient {
         bail!("Trading 212 request budget is unavailable")
     }
 
+    async fn admit_mutation(&self, mutation: Mutation) -> Result<()> {
+        if let Some(budget) = &self.budget {
+            return budget.admit_mutation(mutation).await;
+        }
+        #[cfg(test)]
+        return Ok(());
+        #[cfg(not(test))]
+        bail!("Trading 212 request budget is unavailable")
+    }
+
     pub(crate) async fn authorize(&self, read: bool) -> Result<()> {
         if let Some(budget) = &self.budget {
             return budget.authorize(read).await;
@@ -248,7 +258,6 @@ impl BrokerClient {
         let bucket = get_bucket(path)?;
         let request = self.request(reqwest::Method::GET, path);
         self.admit(bucket, true).await?;
-        self.authorize(true).await?;
         let response = request.send().await
             .map_err(|_| anyhow!("Trading 212 could not be reached"))?;
         let observed = self.observe(bucket, response.status(), response.headers()).await;
@@ -312,6 +321,7 @@ impl BrokerClient {
 
     pub async fn submit_limit(
         &self,
+        index: i32,
         ticker: &str,
         side: &str,
         quantity: Decimal,
@@ -319,47 +329,38 @@ impl BrokerClient {
         time_validity: &str,
     ) -> std::result::Result<String, SubmitError> {
         let payload = limit_payload(ticker, side, quantity, limit_price, time_validity)?;
-        let (mut response, observed) = self.post_limit(&payload).await?;
-        if response.status() == StatusCode::TOO_MANY_REQUESTS && observed {
-            // Only an actual refusal is replayable; the second send claims shared admission.
-            // Approved execution uses Wait in its owned request context.
-            drop(response);
-            response = self.post_limit(&payload).await?.0;
-        }
-        match submission_status(response.status()) {
-            Ok(()) => {}
-            Err(SubmitError::Rejected(mut message)) => {
-                message.push_str(": ");
-                message.push_str(&rejection_detail(response, &self.credentials).await);
-                return Err(SubmitError::Rejected(message));
+        let mut may_retry = true;
+        loop {
+            let request = self.request(reqwest::Method::POST, "/equity/orders/limit").json(&payload);
+            self.admit_mutation(Mutation::Order(index)).await.map_err(SubmitError::NotSent)?;
+            let mut response = request.send().await.map_err(|_| SubmitError::Unknown(
+                "Trading 212 order submission could not be confirmed; do not retry automatically".into(),
+            ))?;
+            let status = response.status();
+            let headers = std::mem::take(response.headers_mut());
+            let refused = status == StatusCode::TOO_MANY_REQUESTS;
+            // A 429 is a definite non-submission. Make recovery reflect that
+            // before waiting for SQL observation or a possible second slot.
+            let known_unsent = if refused {
+                match &self.budget {
+                    Some(budget) => budget.order_refused(index).await.is_ok(),
+                    None => true, // transport-only fixture
+                }
+            } else { false };
+            // HTTP's total timeout includes reading the body. Consume the
+            // confirmation while SQL records the headers, never after it.
+            let (result, observed) = tokio::join!(
+                order_result(response, &self.credentials),
+                self.observe("limit_order", status, &headers),
+            );
+            if observed.is_err() {
+                tracing::warn!("Trading 212 rate-limit response observation failed");
+            } else if may_retry && known_unsent {
+                may_retry = false;
+                continue;
             }
-            Err(unknown) => return Err(unknown),
+            return result;
         }
-        let body: Value = response.json().await.map_err(|_| {
-            SubmitError::Unknown(
-                "Trading 212 returned an unreadable order confirmation; do not retry automatically"
-                    .into(),
-            )
-        })?;
-        submission_id(&body)
-    }
-
-    async fn post_limit(
-        &self,
-        payload: &Value,
-    ) -> std::result::Result<(reqwest::Response, bool), SubmitError> {
-        let request = self.request(reqwest::Method::POST, "/equity/orders/limit").json(payload);
-        self.admit("limit_order", false).await.map_err(SubmitError::NotSent)?;
-        self.authorize(false).await.map_err(SubmitError::NotSent)?;
-        let response = request.send().await.map_err(|_| SubmitError::Unknown(
-            "Trading 212 order submission could not be confirmed; do not retry automatically".into(),
-        ))?;
-        let observed = self.observe("limit_order", response.status(), response.headers()).await.is_ok();
-        if !observed {
-            // Do not erase an acknowledged dispatch or expose database diagnostics.
-            tracing::warn!("Trading 212 rate-limit response observation failed");
-        }
-        Ok((response, observed))
     }
 
     pub async fn pending_order_statuses(&self) -> Result<Vec<(String, String)>> {
@@ -449,7 +450,9 @@ fn get_bucket(path: &str) -> Result<&'static str> {
         "/equity/account/summary" => Ok("account_summary"),
         "/equity/metadata/instruments" => Ok("instruments"),
         "/equity/orders" => Ok("pending_orders"),
-        "/equity/history/orders" | "/equity/history/dividends" | "/equity/history/transactions" => Ok("order_history"),
+        "/equity/history/orders" => Ok("order_history"),
+        "/equity/history/dividends" => Ok("dividend_history"),
+        "/equity/history/transactions" => Ok("transaction_history"),
         _ => bail!("Trading 212 GET endpoint has no rate-limit bucket"),
     }
 }
@@ -469,6 +472,23 @@ fn submission_status(status: StatusCode) -> std::result::Result<(), SubmitError>
         "Trading 212 order outcome is uncertain (HTTP {}); do not retry automatically",
         status.as_u16()
     )))
+}
+
+async fn order_result(response: reqwest::Response, credentials: &Credentials) -> std::result::Result<String, SubmitError> {
+    match submission_status(response.status()) {
+        Ok(()) => {
+            let body = response.json().await.map_err(|_| SubmitError::Unknown(
+                "Trading 212 returned an unreadable order confirmation; do not retry automatically".into(),
+            ))?;
+            submission_id(&body)
+        }
+        Err(SubmitError::Rejected(mut message)) => {
+            message.push_str(": ");
+            message.push_str(&rejection_detail(response, credentials).await);
+            Err(SubmitError::Rejected(message))
+        }
+        Err(unknown) => Err(unknown),
+    }
 }
 
 /// Only allowlisted JSON rejection fields reach saved proposals. Failure to read
@@ -618,7 +638,7 @@ mod tests {
             "clarification":"Quantity precision must be limited to 3 decimal places"
         }).to_string()).await;
         let error = fixture.broker.submit_limit(
-            "SANe_EQ", "buy", Decimal::from_str_exact("19.8373").unwrap(),
+            0, "SANe_EQ", "buy", Decimal::from_str_exact("19.8373").unwrap(),
             Decimal::from_str_exact("10.082").unwrap(), "DAY"
         ).await.unwrap_err();
         let SubmitError::Rejected(message) = error else { panic!("HTTP 400 is a definite rejection"); };
@@ -636,7 +656,7 @@ mod tests {
             "request":{"authorization":"must-not-be-saved"},
             "stackTrace":"must-not-be-saved"
         }).to_string()).await;
-        let error = fixture.broker.submit_limit("SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
+        let error = fixture.broker.submit_limit(0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
             .await.unwrap_err();
         let SubmitError::Rejected(message) = error else { panic!("Expected definite rejection"); };
         for secret in ["fixture-key", "fixture-secret", encoded.as_str(), "must-not-be-saved"] {
@@ -659,7 +679,7 @@ mod tests {
             "instance":"/logs/untrusted-response",
             "request":{"authorization":"fixture-secret"}
         }).to_string()).await;
-        let error = fixture.broker.submit_limit("SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY").await.unwrap_err();
+        let error = fixture.broker.submit_limit(0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY").await.unwrap_err();
         let SubmitError::Rejected(message) = error else { panic!("problem details remain a definite rejection") };
         assert!(message.contains("Bad Request"), "{message}");
         assert!(message.contains("instrumentShares must sum to 1"), "{message}");
@@ -680,7 +700,7 @@ mod tests {
             json!({"code":123, "message":{}, "request":"untrusted-response"}).to_string(),
         ] {
             let fixture = broker_fixture(StatusCode::BAD_REQUEST, body).await;
-            let error = fixture.broker.submit_limit("SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
+            let error = fixture.broker.submit_limit(0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
                 .await.unwrap_err();
             let SubmitError::Rejected(message) = error else { panic!("Bad details must not change a known rejection"); };
             assert!(message.contains("HTTP 400"), "{message}");
@@ -714,7 +734,7 @@ mod tests {
             base_url,
             Credentials { api_key: "fixture-key".into(), api_secret: "fixture-secret".into() },
         );
-        let error = broker.submit_limit("SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
+        let error = broker.submit_limit(0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
             .await.unwrap_err();
         server.await.unwrap();
         let SubmitError::Rejected(message) = error else { panic!("HTTP 400 remains definite when reading its body fails"); };
@@ -727,7 +747,7 @@ mod tests {
             let fixture = broker_fixture(status, json!({
                 "code":"ValidationError", "clarification":"untrusted-rejection"
             }).to_string()).await;
-            let error = fixture.broker.submit_limit("SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
+            let error = fixture.broker.submit_limit(0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY")
                 .await.unwrap_err();
             let SubmitError::Unknown(message) = error else { panic!("Transport/status uncertainty must remain unknown"); };
             assert!(!message.contains("untrusted-rejection"));
@@ -742,7 +762,7 @@ mod tests {
             (StatusCode::CREATED, r#"{"id":9223372036854775807}"#.into()),
         ]).await;
         let id = fixture.broker.submit_limit(
-            "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY",
+            0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY",
         ).await.unwrap();
         assert_eq!(id, "9223372036854775807");
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
@@ -755,7 +775,7 @@ mod tests {
             (StatusCode::TOO_MANY_REQUESTS, "{}".into()),
         ]).await;
         let result = fixture.broker.submit_limit(
-            "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY",
+            0, "SANe_EQ", "buy", Decimal::ONE, Decimal::ONE, "DAY",
         ).await;
         assert!(matches!(result, Err(SubmitError::Rejected(_))));
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
@@ -771,6 +791,8 @@ mod tests {
             assert_eq!(get_bucket(path).unwrap(), "order_history");
         }
         assert_eq!(get_bucket("/equity/orders?cursor=123").unwrap(), "pending_orders");
+        assert_eq!(get_bucket("/equity/history/dividends?cursor=123").unwrap(), "dividend_history");
+        assert_eq!(get_bucket("/equity/history/transactions?cursor=123").unwrap(), "transaction_history");
         assert!(get_bucket("/unmapped").is_err());
     }
 
