@@ -154,6 +154,7 @@ fn full_grant(user: &AuthUser, proof: DateTime<Utc>, deadline: DateTime<Utc>) ->
     SessionGrant::Authenticated {
         user_id: user.id.clone(),
         auth_version: user.auth_version,
+        expires_at: deadline,
         absolute_expires_at: deadline,
         reauthenticated_at: proof,
         pending_totp: None,
@@ -277,7 +278,7 @@ async fn auth_database_password_login_is_restricted_and_denials_are_generic() {
     );
     assert!(matches!(
         db.service
-            .verify_mfa(&enrollment.session, CODE_A, CodeType::Recovery, peer())
+            .verify_mfa(&enrollment.session, CODE_A, CodeType::Recovery, true, peer())
             .await,
         Err(AuthError::Forbidden)
     ));
@@ -531,7 +532,7 @@ async fn auth_database_mfa_failures_commit_revisions_and_delete_fifth_attempt() 
     for failures in 1..=5 {
         assert!(matches!(
             db.service
-                .verify_mfa(&source, "bad", CodeType::Totp, peer())
+                .verify_mfa(&source, "bad", CodeType::Totp, true, peer())
                 .await,
             Err(AuthError::InvalidVerificationCode)
         ));
@@ -546,7 +547,7 @@ async fn auth_database_mfa_failures_commit_revisions_and_delete_fifth_attempt() 
             assert_eq!(loaded.revision, source.revision + 1);
             assert!(matches!(
                 db.service
-                    .verify_mfa(&source, "bad", CodeType::Totp, peer())
+                    .verify_mfa(&source, "bad", CodeType::Totp, false, peer())
                     .await,
                 Err(AuthError::StateChanged)
             ));
@@ -562,7 +563,7 @@ async fn auth_database_mfa_failures_commit_revisions_and_delete_fifth_attempt() 
         .await;
     let full = db
         .service
-        .verify_mfa(&challenge.session, CODE_A, CodeType::Recovery, peer())
+        .verify_mfa(&challenge.session, CODE_A, CodeType::Recovery, false, peer())
         .await
         .unwrap();
     assert!(full.session.stage == SessionStage::Authenticated);
@@ -584,6 +585,87 @@ async fn auth_database_mfa_failures_commit_revisions_and_delete_fifth_attempt() 
 
 #[tokio::test]
 #[ignore = "Requires a dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
+async fn auth_database_remembered_login_survives_absence_and_rotation_but_not_its_deadline() {
+    let mut db = Database::new().await;
+    let user = db.user("alice", AccountStatus::Active).await;
+    for code in [CODE_A, CODE_B] {
+        db.recovery(&user, code).await;
+    }
+    let challenge = db.issue(SessionGrant::MfaRequired {
+        user_id: user.id.clone(),
+        auth_version: user.auth_version,
+    }).await;
+    let login = db.service
+        .verify_mfa(&challenge.session, CODE_A, CodeType::Recovery, true, peer())
+        .await.unwrap();
+    let start = session_created_at(&db.client, &login.session).await;
+    let deadline = start + Duration::days(30);
+    assert_eq!(login.session.expires_at, deadline);
+    assert_eq!(login.session.absolute_expires_at, deadline);
+
+    let rotated = db.service.reauthenticate(
+        &actor(&user), &login.session, PASSWORD.into(), CODE_B, CodeType::Recovery, peer(),
+    ).await.unwrap();
+    assert!(load(&db.client, &login.raw_cookie, Utc::now()).await.unwrap().is_none());
+    let replica = second_connection(&db.schema).await;
+    let later = start + Duration::days(29);
+    let resumed = load(&replica, &rotated.raw_cookie, later).await.unwrap().unwrap();
+    assert_eq!(resumed.stage, SessionStage::Authenticated);
+    assert_eq!(resumed.expires_at, deadline);
+    assert!(matches!(require_recent(&resumed, later), Err(AuthError::ReauthenticationRequired)));
+    assert!(load(&replica, &rotated.raw_cookie, deadline).await.unwrap().is_none());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "Requires a dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
+async fn auth_database_delayed_rotation_renews_idle_without_extending_the_hard_deadline() {
+    let mut db = Database::new().await;
+    let user = db.user("alice", AccountStatus::Active).await;
+    for (remember, age, code) in [
+        (false, Duration::minutes(20), CODE_A),
+        (true, Duration::days(30) - Duration::minutes(10), CODE_B),
+    ] {
+        db.recovery(&user, code).await;
+        let start = Utc::now() - age;
+        let tx = db.client.transaction().await.unwrap();
+        let anonymous = create_anonymous(&tx, start).await.unwrap();
+        let grant = SessionGrant::full(&user, start, remember);
+        let source = issue_successor_locked(&tx, &anonymous.session, grant, start)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let rotated = db
+            .service
+            .reauthenticate(
+                &actor(&user),
+                &source.session,
+                PASSWORD.into(),
+                code,
+                CodeType::Recovery,
+                peer(),
+            )
+            .await
+            .unwrap();
+        let absolute = source.session.absolute_expires_at;
+        let expected = if remember {
+            absolute
+        } else {
+            rotated.session.last_seen_at + Duration::minutes(30)
+        };
+        assert_eq!(rotated.session.absolute_expires_at, absolute);
+        assert_eq!(rotated.session.expires_at, expected);
+        assert!(load(&db.client, &rotated.raw_cookie, expected)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "Requires a dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
 async fn auth_database_reauthentication_preserves_deadline_and_only_unexpired_pending() {
     let mut db = Database::new().await;
     let user = db.user("alice", AccountStatus::Active).await;
@@ -599,7 +681,7 @@ async fn auth_database_reauthentication_preserves_deadline_and_only_unexpired_pe
             now + Duration::hours(1),
         ))
         .await;
-    let other = db.issue(SessionGrant::full(&user, now)).await;
+    let other = db.issue(SessionGrant::full(&user, now, false)).await;
     assert!(matches!(
         db.service
             .revoke_session(&actor, &full.session, &other.session.id_hash)
@@ -735,15 +817,15 @@ async fn auth_database_sessions_persist_list_own_full_and_revoke_without_resurre
     let other_user = db.user("bob", AccountStatus::Active).await;
     let actor = actor(&user);
     let now = Utc::now();
-    let current = db.issue(SessionGrant::full(&user, now)).await;
-    let other = db.issue(SessionGrant::full(&user, now)).await;
+    let current = db.issue(SessionGrant::full(&user, now, false)).await;
+    let other = db.issue(SessionGrant::full(&user, now, true)).await;
     let restricted = db
         .issue(SessionGrant::MfaRequired {
             user_id: user.id.clone(),
             auth_version: user.auth_version,
         })
         .await;
-    let foreign = db.issue(SessionGrant::full(&other_user, now)).await;
+    let foreign = db.issue(SessionGrant::full(&other_user, now, false)).await;
     let expired = db
         .issue(full_grant(
             &user,
@@ -835,7 +917,7 @@ async fn auth_database_revocation_winning_source_race_cannot_mint_successor_or_c
     let actor = actor(&user);
     db.recovery(&user, CODE_A).await;
     db.recovery(&user, CODE_B).await;
-    let full = db.issue(SessionGrant::full(&user, Utc::now())).await;
+    let full = db.issue(SessionGrant::full(&user, Utc::now(), false)).await;
     let service = db.service.clone();
     let tx = db.client.transaction().await.unwrap();
     auth::lock_user(&user.id, &tx).await.unwrap();
@@ -870,7 +952,7 @@ async fn auth_database_revocation_winning_source_race_cannot_mint_successor_or_c
     service.logout(&challenge.session).await.unwrap();
     assert!(matches!(
         service
-            .verify_mfa(&challenge.session, CODE_B, CodeType::Recovery, peer())
+            .verify_mfa(&challenge.session, CODE_B, CodeType::Recovery, true, peer())
             .await,
         Err(AuthError::StateChanged)
     ));
@@ -895,7 +977,7 @@ async fn auth_database_captured_actor_role_version_and_source_are_not_refreshed(
     let mut db = Database::new().await;
     let user = db.user("alice", AccountStatus::Active).await;
     let actor = actor(&user);
-    let full = db.issue(SessionGrant::full(&user, Utc::now())).await;
+    let full = db.issue(SessionGrant::full(&user, Utc::now(), false)).await;
     let mut token_actor = actor.clone();
     token_actor.credential = CredentialKind::PersonalReadToken;
     assert!(matches!(

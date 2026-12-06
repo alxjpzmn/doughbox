@@ -75,7 +75,7 @@ impl Fixture {
         let session = session_store::issue_successor_locked(
             &tx,
             &anon.session,
-            SessionGrant::full(user, now),
+            SessionGrant::full(user, now, false),
             now,
         )
         .await

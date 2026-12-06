@@ -668,6 +668,7 @@ async fn auth_database_operator_link_redemption_is_single_use_and_enrollment_can
                 &recovered.session,
                 RECOVERY_CODE,
                 CodeType::Recovery,
+                false,
                 peer()
             )
             .await,

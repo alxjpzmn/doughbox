@@ -32,11 +32,6 @@ export default function Enroll() {
   useEffect(() => {
     if (status === 'ready' && !permitted) navigate(`/login${nextQuery}`, { replace: true });
   }, [status, permitted, navigate, nextQuery]);
-  useEffect(() => {
-    if (auth?.stage !== SessionStage.EnrollmentRequired) return;
-    const timer = window.setTimeout(() => { void refresh(); }, Math.max(0, new Date(String(auth.expires_at)).getTime() - Date.now()) + 100);
-    return () => window.clearTimeout(timer);
-  }, [auth, refresh]);
   const run = async (operation: () => Promise<void>) => {
     if (submitting.current) return;
     submitting.current = true;

@@ -862,6 +862,7 @@ export interface UsersResponse {
 export interface VerificationRequest {
 	code: string;
 	code_type: CodeType;
+	remember_device?: boolean;
 }
 
 export interface WeightedCashInterestSummary {
