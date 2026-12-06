@@ -116,6 +116,7 @@ impl Fixture {
             SessionStage::Authenticated => SessionGrant::Authenticated {
                 user_id: user.id,
                 auth_version: user.auth_version,
+                expires_at: now + Duration::hours(6),
                 absolute_expires_at: now + Duration::hours(6),
                 reauthenticated_at: now - Duration::minutes(2),
                 pending_totp: None,
@@ -399,7 +400,7 @@ async fn auth_database_failed_replacement_preserves_old_factor_and_success_recor
     let challenge = f.issue(SessionStage::MfaRequired).await;
     let old_factor_login = f
         .service
-        .verify_mfa(&challenge.session, &old_code(), CodeType::Totp, peer())
+        .verify_mfa(&challenge.session, &old_code(), CodeType::Totp, false, peer())
         .await
         .unwrap();
     assert!(old_factor_login.session.stage == SessionStage::Authenticated);
@@ -434,6 +435,7 @@ async fn auth_database_failed_replacement_preserves_old_factor_and_success_recor
         replacement.session.absolute_expires_at,
         original.session.absolute_expires_at
     );
+    assert_eq!(replacement.session.expires_at, original.session.expires_at);
     assert!(replacement.session.reauthenticated_at > original.session.reauthenticated_at);
     assert!(replacement.session.pending_totp.is_none());
     assert_ne!(replacement.session.id_hash, source.id_hash);
@@ -451,7 +453,7 @@ async fn auth_database_failed_replacement_preserves_old_factor_and_success_recor
     let challenge = f.issue(SessionStage::MfaRequired).await;
     assert!(matches!(
         f.service
-            .verify_mfa(&challenge.session, &code, CodeType::Totp, peer(),)
+            .verify_mfa(&challenge.session, &code, CodeType::Totp, false, peer())
             .await,
         Err(AuthError::InvalidVerificationCode)
     ));
@@ -469,7 +471,7 @@ async fn auth_database_failed_replacement_preserves_old_factor_and_success_recor
         .generate((accepted as u64 + 1) * 30);
     let recovered = f
         .service
-        .verify_mfa(&login.session, &next_code, CodeType::Totp, peer())
+        .verify_mfa(&login.session, &next_code, CodeType::Totp, false, peer())
         .await
         .unwrap();
     assert!(recovered.session.stage == SessionStage::Authenticated);
@@ -519,6 +521,7 @@ async fn auth_database_recovery_regeneration_invalidates_old_set_and_concurrent_
                 &old_challenge.session,
                 &old_codes[0],
                 CodeType::Recovery,
+                false,
                 peer(),
             )
             .await,
@@ -530,9 +533,9 @@ async fn auth_database_recovery_regeneration_invalidates_old_set_and_concurrent_
     let normalized = format!("  {}  ", codes[0].replace('-', "").to_ascii_lowercase());
     let (a, b) = tokio::join!(
         f.service
-            .verify_mfa(&a.session, &normalized, CodeType::Recovery, peer()),
+            .verify_mfa(&a.session, &normalized, CodeType::Recovery, false, peer()),
         f.service
-            .verify_mfa(&b.session, &codes[0], CodeType::Recovery, peer()),
+            .verify_mfa(&b.session, &codes[0], CodeType::Recovery, false, peer()),
     );
     assert_ne!(a.is_ok(), b.is_ok());
     assert!(matches!(
@@ -553,7 +556,7 @@ async fn auth_database_recovery_regeneration_invalidates_old_set_and_concurrent_
     let challenge = f.issue(SessionStage::MfaRequired).await;
     assert!(matches!(
         f.service
-            .verify_mfa(&challenge.session, &codes[0], CodeType::Recovery, peer(),)
+            .verify_mfa(&challenge.session, &codes[0], CodeType::Recovery, false, peer())
             .await,
         Err(AuthError::InvalidVerificationCode)
     ));
@@ -872,7 +875,7 @@ async fn auth_database_initial_enrollment_activates_only_on_confirmation_and_den
     let challenge = f.issue(SessionStage::MfaRequired).await;
     assert!(matches!(
         f.service
-            .verify_mfa(&challenge.session, &code, CodeType::Totp, peer(),)
+            .verify_mfa(&challenge.session, &code, CodeType::Totp, false, peer())
             .await,
         Err(AuthError::InvalidVerificationCode)
     ));

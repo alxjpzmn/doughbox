@@ -109,7 +109,7 @@ async fn auth_database_sessions_persist_rotate_and_lose_revocation_races() {
     );
     let tx = db.transaction().await.unwrap();
     let source = lock_source(&tx, &challenge.session, now).await.unwrap();
-    let full = issue_successor_locked(&tx, &source, SessionGrant::full(&user, now), now)
+    let full = issue_successor_locked(&tx, &source, SessionGrant::full(&user, now, false), now)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -152,7 +152,7 @@ async fn auth_database_pending_revisions_and_idle_absolute_expiry() {
     let full = super::session_store::create_anonymous(&tx, now)
         .await
         .unwrap();
-    let full = issue_successor_locked(&tx, &full.session, SessionGrant::full(&user, now), now)
+    let full = issue_successor_locked(&tx, &full.session, SessionGrant::full(&user, now, false), now)
         .await
         .unwrap();
     tx.commit().await.unwrap();

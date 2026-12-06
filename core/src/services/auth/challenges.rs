@@ -48,6 +48,8 @@ pub struct LoginRequest {
 pub struct VerificationRequest {
     pub code: String,
     pub code_type: CodeType,
+    #[serde(default)]
+    pub remember_device: bool,
 }
 
 #[typeshare]
@@ -207,6 +209,7 @@ impl AuthService {
         source: &AuthSession,
         code: &str,
         code_type: CodeType,
+        remember_device: bool,
         peer: IpAddr,
     ) -> Result<IssuedSession, AuthError> {
         if source.stage != SessionStage::MfaRequired {
@@ -233,8 +236,8 @@ impl AuthService {
             tx.commit().await?;
             return Err(AuthError::InvalidVerificationCode);
         }
-        let issued =
-            issue_successor_locked(&tx, &source, SessionGrant::full(&user, now), now).await?;
+        let grant = SessionGrant::full(&user, now, remember_device);
+        let issued = issue_successor_locked(&tx, &source, grant, now).await?;
         tx.commit().await?;
         Ok(issued)
     }
@@ -288,6 +291,7 @@ impl AuthService {
         let grant = SessionGrant::Authenticated {
             user_id: user.id,
             auth_version: user.auth_version,
+            expires_at: source.expires_at,
             absolute_expires_at: source.absolute_expires_at,
             reauthenticated_at: now,
             pending_totp: source

@@ -5,7 +5,7 @@ import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
 import useAuth, { focusedProposalId, safeDashboardPath } from '@/hooks/useAuth';
 import { CodeType, SessionStage, type LoginRequest, type VerificationRequest } from '@/types/core';
-import { Button, Card, Field, Heading, InlineAlert, TextInput } from '@doughbox/design-system';
+import { Button, Card, Checkbox, Field, Heading, InlineAlert, TextInput } from '@doughbox/design-system';
 
 const passwordSchema = yup.object({
   username: yup.string().required('Enter your username.'),
@@ -17,6 +17,7 @@ export default function Login() {
   const { auth, status, error: authError, transition, refresh, logout } = useAuth();
   const [, navigate] = useLocation();
   const [codeType, setCodeType] = useState(CodeType.Totp);
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -34,11 +35,6 @@ export default function Login() {
     if (auth?.stage === SessionStage.Authenticated) navigate(next, { replace: true });
     if (auth?.stage === SessionStage.EnrollmentRequired) navigate(`/enroll?next=${encodeURIComponent(next)}`, { replace: true });
   }, [auth?.stage, status, navigate, next]);
-  useEffect(() => {
-    if (!challenge || !auth) return;
-    const timer = window.setTimeout(() => { void refresh(); }, Math.max(0, new Date(String(auth.expires_at)).getTime() - Date.now()) + 100);
-    return () => window.clearTimeout(timer);
-  }, [auth, challenge, refresh]);
   useEffect(() => { setError(''); codeForm.reset(); }, [auth?.stage, codeForm.reset]);
   const run = async (operation: () => Promise<unknown>) => {
     if (submitting.current) return;
@@ -67,12 +63,14 @@ export default function Login() {
         </form>}
         {status === 'ready' && challenge && <form className="space-y-4" onSubmit={codeForm.handleSubmit(fields => run(async () => {
           if (codeType === CodeType.Totp && !/^\d{6}$/.test(fields.code)) { setError('Enter the six-digit code from your authenticator.'); return; }
-          await transition('/mfa/verify', { code: fields.code, code_type: codeType } satisfies VerificationRequest);
+          await transition('/mfa/verify', { code: fields.code, code_type: codeType, ...(rememberDevice && { remember_device: true }) } satisfies VerificationRequest);
           codeForm.reset();
         }))}>
           <Field id="login-code" label={codeType === CodeType.Totp ? 'Six-digit authenticator code' : 'Unused recovery code'} error={codeForm.formState.errors.code?.message}><TextInput type="text" inputMode={codeType === CodeType.Totp ? 'numeric' : 'text'} autoComplete="one-time-code" {...codeForm.register('code')} disabled={busy} /></Field>
           <p className="text-xs text-[var(--ds-text-muted)]">This password challenge expires at {new Date(String(auth?.expires_at)).toLocaleTimeString()}. If it expires, sign in again with your password.</p>
           <Button type="button" tone="secondary" variant="plain" disabled={busy} onClick={() => { setCodeType(codeType === CodeType.Totp ? CodeType.Recovery : CodeType.Totp); codeForm.reset(); setError(''); }}>{codeType === CodeType.Totp ? 'Use a recovery code' : 'Use an authenticator code'}</Button>
+          <Checkbox label="Keep me signed in on this device" description="For up to 30 days. Leave unchecked on shared computers."
+            checked={rememberDevice} disabled={busy} onChange={event => setRememberDevice(event.currentTarget.checked)} />
           <Button className="w-full" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and sign in'}</Button>
           <Button className="w-full" type="button" tone="secondary" variant="outline" disabled={busy} onClick={() => void run(logout)}>Back to password sign in</Button>
         </form>}

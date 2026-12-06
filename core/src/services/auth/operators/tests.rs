@@ -120,7 +120,7 @@ impl Fixture {
                 user_id: user.id.clone(),
                 auth_version: user.auth_version,
             },
-            SessionGrant::full(&user, now),
+            SessionGrant::full(&user, now, false),
         ] {
             let anonymous = create_anonymous(&tx, now).await.unwrap();
             let session = issue_successor_locked(&tx, &anonymous.session, grant, now)

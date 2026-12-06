@@ -88,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const generationRef = useRef(0);
   const mountedRef = useRef(false);
   const actionsInFlightRef = useRef(0);
+  const deferredStateCheckRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const recoveryDestinationRef = useRef<string | null>(null);
   const logoutBarrierRef = useRef(false);
@@ -164,6 +165,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [failAuth, readState]);
 
+  const requestStateCheck = useCallback(() => {
+    if (actionsInFlightRef.current > 0) deferredStateCheckRef.current = true;
+    else void refresh();
+  }, [refresh]);
+
+  const beginAction = useCallback(() => {
+    const finishHttpTransition = beginHttpAuthTransition();
+    actionsInFlightRef.current += 1;
+    return () => {
+      finishHttpTransition();
+      actionsInFlightRef.current -= 1;
+      if (actionsInFlightRef.current === 0 && deferredStateCheckRef.current) {
+        deferredStateCheckRef.current = false;
+        if (mountedRef.current) void refresh();
+      }
+    };
+  }, [refresh]);
+
   const requestReauthentication = useCallback(() => {
     if (authRef.current?.stage === SessionStage.Authenticated) setReauthenticationOpen(true);
   }, []);
@@ -174,12 +193,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
   ): Promise<T> => {
     const generation = ++generationRef.current;
-    const finishHttpTransition = beginHttpAuthTransition();
+    const finishAction = beginAction();
     const previousCsrf = authRef.current?.csrf_token;
     const acknowledgeDestination = path === '/totp/confirm'
       ? safeDashboardPath(new URLSearchParams(window.location.search).get('next')) ?? '/dashboard/overview'
       : null;
-    actionsInFlightRef.current += 1;
     try {
       const response = await sendMutateRequest(`${BASE_URL}/auth${path}`, payload, { method });
       const result: unknown = response.status === 204 ? undefined : await response.json();
@@ -233,22 +251,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!mountedRef.current || generation !== generationRef.current) throw abortError();
       throw actionError;
     } finally {
-      actionsInFlightRef.current -= 1;
-      finishHttpTransition();
+      finishAction();
     }
-  }, [failAuth, hideAuthority, installAuth, invalidatePrivate, readState, requestReauthentication]);
+  }, [beginAction, failAuth, hideAuthority, installAuth, invalidatePrivate, readState, requestReauthentication]);
 
   const logout = useCallback(async (): Promise<void> => {
     const csrf = authRef.current?.csrf_token ?? logoutCsrfRef.current;
     const generation = ++generationRef.current;
-    const finishHttpTransition = beginHttpAuthTransition();
+    const finishAction = beginAction();
     logoutBarrierRef.current = true;
     logoutCsrfRef.current = csrf;
     hideAuthority();
     setStatus('loading');
     setError(null);
     channelRef.current?.postMessage({ type: 'invalidate' });
-    actionsInFlightRef.current += 1;
     try {
       await apiFetch(`${BASE_URL}/auth/logout`, {
         method: 'POST',
@@ -269,10 +285,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // The failure screen remains authoritative while the store is unavailable.
       }
     } finally {
-      actionsInFlightRef.current -= 1;
-      finishHttpTransition();
+      finishAction();
     }
-  }, [failAuth, hideAuthority, navigate, readState]);
+  }, [beginAction, failAuth, hideAuthority, navigate, readState]);
 
   const acknowledgeRecoveryCodes = useCallback(() => {
     setRecoveryCodes(null);
@@ -302,33 +317,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (typeof event.data === 'object' && event.data !== null && 'type' in event.data && event.data.type === 'invalidate') invalidateAndRefresh();
       };
     }
-    const refreshOnFocus = () => {
-      if (document.visibilityState === 'visible' && actionsInFlightRef.current === 0) void refresh();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') requestStateCheck();
     };
-    window.addEventListener('focus', refreshOnFocus);
-    document.addEventListener('visibilitychange', refreshOnFocus);
+    window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener('online', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
     void refresh();
     return () => {
       mountedRef.current = false;
+      deferredStateCheckRef.current = false;
       generationRef.current += 1;
       setHttpAuthBoundary(null);
       setHttpCsrfToken(null);
       invalidatePrivateRequests();
       channelRef.current?.close();
       channelRef.current = null;
-      window.removeEventListener('focus', refreshOnFocus);
-      document.removeEventListener('visibilitychange', refreshOnFocus);
+      window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener('online', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [hideAuthority, refresh, requestReauthentication]);
+  }, [hideAuthority, refresh, requestReauthentication, requestStateCheck]);
 
   useEffect(() => {
     if (!auth || status !== 'ready') return;
-    const remaining = new Date(String(auth.expires_at)).getTime() - Date.now();
-    const timeout = window.setTimeout(() => {
-      if (actionsInFlightRef.current === 0) void refresh();
-    }, Math.max(0, remaining));
-    return () => window.clearTimeout(timeout);
-  }, [auth, refresh, status]);
+    const deadline = new Date(String(auth.expires_at)).getTime();
+    const elapsedDeadline = performance.now() + (deadline - Date.now());
+    let timer: number | undefined;
+    const checkExpiry = () => {
+      // Wall time covers system sleep; elapsed time prevents clock rollback from postponing the check.
+      const remaining = Math.min(deadline - Date.now(), elapsedDeadline - performance.now());
+      if (remaining > 0) {
+        // Longer delays overflow a browser timer. Wait in chunks without touching the session.
+        timer = window.setTimeout(checkExpiry, Math.min(Math.ceil(remaining), 2_147_483_647));
+      } else {
+        requestStateCheck();
+      }
+    };
+    checkExpiry();
+    return () => window.clearTimeout(timer);
+  }, [auth, requestStateCheck, status]);
 
   const submitReauthentication = async (input: ReauthRequest) => {
     await transition('/reauth', input);

@@ -8,6 +8,17 @@ use crate::database::{
 
 use super::{digest, random_credential, AuthError};
 
+const IDLE_TIMEOUT: Duration = Duration::minutes(30);
+
+pub(super) fn login_deadlines(now: DateTime<Utc>, remember_device: bool) -> (DateTime<Utc>, DateTime<Utc>) {
+    if remember_device {
+        let deadline = now + Duration::days(30);
+        (deadline, deadline)
+    } else {
+        (now + IDLE_TIMEOUT, now + Duration::hours(12))
+    }
+}
+
 pub(crate) enum SessionGrant {
     Anonymous,
     MfaRequired {
@@ -21,6 +32,7 @@ pub(crate) enum SessionGrant {
     Authenticated {
         user_id: UserId,
         auth_version: i64,
+        expires_at: DateTime<Utc>,
         absolute_expires_at: DateTime<Utc>,
         reauthenticated_at: DateTime<Utc>,
         pending_totp: Option<PendingTotp>,
@@ -28,11 +40,13 @@ pub(crate) enum SessionGrant {
 }
 
 impl SessionGrant {
-    pub(crate) fn full(user: &AuthUser, now: DateTime<Utc>) -> Self {
+    pub(crate) fn full(user: &AuthUser, now: DateTime<Utc>, remember_device: bool) -> Self {
+        let (expires_at, absolute_expires_at) = login_deadlines(now, remember_device);
         Self::Authenticated {
             user_id: user.id.clone(),
             auth_version: user.auth_version,
-            absolute_expires_at: now + Duration::hours(12),
+            expires_at,
+            absolute_expires_at,
             reauthenticated_at: now,
             pending_totp: None,
         }
@@ -151,7 +165,8 @@ pub async fn load(
         return Ok(None);
     }
     if session.stage == SessionStage::Authenticated {
-        let expires_at = (now + Duration::minutes(30)).min(session.absolute_expires_at);
+        // GREATEST keeps a remembered session's fixed deadline and never shortens a concurrent touch.
+        let expires_at = (now + IDLE_TIMEOUT).min(session.absolute_expires_at);
         let row = client.query_opt(
             "UPDATE auth_sessions SET last_seen_at=GREATEST(last_seen_at,$3),expires_at=GREATEST(expires_at,$4) WHERE id_hash=$1 AND revision=$2 AND expires_at>$3 AND absolute_expires_at>$3 RETURNING last_seen_at,expires_at",
             &[&id_hash, &session.revision, &now, &expires_at],
@@ -241,12 +256,13 @@ async fn insert(
     grant: SessionGrant,
     now: DateTime<Utc>,
 ) -> Result<IssuedSession, AuthError> {
-    let (stage, user_id, version, absolute, proof, pending) = match grant {
+    let (stage, user_id, version, absolute, idle, proof, pending) = match grant {
         SessionGrant::Anonymous => (
             SessionStage::Anonymous,
             None,
             None,
             now + Duration::minutes(30),
+            None,
             None,
             None,
         ),
@@ -260,6 +276,7 @@ async fn insert(
             now + Duration::minutes(5),
             None,
             None,
+            None,
         ),
         SessionGrant::EnrollmentRequired {
             user_id,
@@ -271,32 +288,33 @@ async fn insert(
             now + Duration::minutes(10),
             None,
             None,
+            None,
         ),
         SessionGrant::Authenticated {
             user_id,
             auth_version,
+            expires_at,
             absolute_expires_at,
             reauthenticated_at,
             pending_totp,
         } => {
-            if absolute_expires_at <= now || reauthenticated_at > now {
+            if expires_at <= now || expires_at > absolute_expires_at || reauthenticated_at > now {
                 return Err(AuthError::Unauthenticated);
             }
+            // Rotation starts a new idle window but cannot move the absolute deadline.
+            let idle_deadline = (now + IDLE_TIMEOUT).min(absolute_expires_at);
             (
                 SessionStage::Authenticated,
                 Some(user_id),
                 Some(auth_version),
                 absolute_expires_at,
+                Some(expires_at.max(idle_deadline)),
                 Some(reauthenticated_at),
                 pending_totp.filter(|p| p.expires_at > now),
             )
         }
     };
-    let expires_at = if stage == SessionStage::Authenticated {
-        (now + Duration::minutes(30)).min(absolute)
-    } else {
-        absolute
-    };
+    let expires_at = idle.unwrap_or(absolute);
     let owner = user_id.as_ref().map(UserId::as_str);
     let pending_id = pending.as_ref().map(|p| p.id.as_str());
     let pending_secret = pending.as_ref().map(|p| p.secret_encrypted.as_str());
