@@ -113,7 +113,7 @@ impl Fixture {
         self.db.execute("UPDATE auth_users SET totp_secret_encrypted=$2 WHERE id=$1",&[&self.user.as_str(),&secret]).await.unwrap();
         let user=auth::by_id(&self.user,&self.db).await.unwrap().unwrap();let now=Utc::now();
         let tx=self.db.transaction().await.unwrap();let anonymous=create_anonymous(&tx,now).await.unwrap();
-        let session=issue_successor_locked(&tx,&anonymous.session,SessionGrant::full(&user,now),now).await.unwrap();
+        let session=issue_successor_locked(&tx,&anonymous.session,SessionGrant::full(&user,now,false),now).await.unwrap();
         tx.commit().await.unwrap();(service,session)
     }
 }

@@ -99,7 +99,7 @@ impl Fixture {
         let tx = db.transaction().await.unwrap();
         let anonymous = create_anonymous(&tx, now).await.unwrap();
         let issued =
-            issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(&user, now), now)
+            issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(&user, now, false), now)
                 .await
                 .unwrap();
         tx.commit().await.unwrap();
@@ -233,7 +233,7 @@ async fn pricing_database_router_error_details_require_an_admin_browser_session(
     let tx = f.db.transaction().await.unwrap();
     let anonymous = create_anonymous(&tx, now).await.unwrap();
     let issued = issue_successor_locked(
-        &tx, &anonymous.session, SessionGrant::full(&bob, now), now,
+        &tx, &anonymous.session, SessionGrant::full(&bob, now, false), now,
     ).await.unwrap();
     tx.commit().await.unwrap();
     let member_cookie = format!("doughbox_session={}", issued.raw_cookie);
@@ -262,6 +262,25 @@ async fn pricing_database_router_error_details_require_an_admin_browser_session(
         let healthy = feeds.iter().find(|row| row["feed"] == Feed::Frankfurt.key()).unwrap();
         assert!(healthy["last_error"].is_null());
     }
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "Requires dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
+async fn auth_database_router_signed_in_session_recheck_survives_anonymous_peer_limit() {
+    let f = Fixture::new().await;
+    let bucket = format!("anonymous:peer:{}", digest("doughbox-auth-rate-v1", "127.0.0.1"));
+    f.db.execute(
+        "INSERT INTO auth_rate_limits(bucket_key,window_start,attempts)
+         SELECT $1, date_trunc('minute', now()) + n * interval '1 minute', 60
+         FROM generate_series(0, 1) AS n",
+        &[&bucket],
+    ).await.unwrap();
+    let limited = f.request("GET", "/api/auth/state", Body::empty(), &[]).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    let verified = f.request("GET", "/api/auth/state", Body::empty(), &[("cookie", &f.cookie)]).await;
+    assert_eq!(verified.status(), StatusCode::OK);
+    assert_eq!(data(verified).await["stage"], "authenticated");
     f.finish().await;
 }
 

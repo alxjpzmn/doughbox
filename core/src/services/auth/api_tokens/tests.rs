@@ -128,7 +128,7 @@ impl Fixture {
         let tx = self.db.transaction().await.unwrap();
         let anonymous = create_anonymous(&tx, now).await.unwrap();
         let issued =
-            issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(user, now), now)
+            issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(user, now, false), now)
                 .await
                 .unwrap();
         tx.commit().await.unwrap();

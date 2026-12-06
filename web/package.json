@@ -9,7 +9,7 @@
     "build:docker": "tsc && vite build",
     "preview": "vite preview --outDir ../core/dist",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/trading-review.test.mjs tests/trading-imports.browser.test.mjs",
+    "test": "node --experimental-strip-types --test tests/trading-review.test.mjs tests/trading-imports.browser.test.mjs tests/auth-session.browser.test.mjs",
     "upgrade": "pnpm up"
   },
   "dependencies": {

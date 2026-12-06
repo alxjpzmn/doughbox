@@ -14,7 +14,7 @@ use crate::{
     api::{errors::ErrorResponse, routes::AppState},
     database::{
         db_client,
-        models::auth::{AccountLinkView, AuthSession, AuthState, CurrentUser, SessionSummary},
+        models::auth::{AccountLinkView, AuthSession, AuthState, CurrentUser, SessionStage, SessionSummary},
     },
     services::auth::{
         challenges::{LoginRequest, ReauthRequest, VerificationRequest},
@@ -87,7 +87,10 @@ pub async fn auth_state(
     source: Option<Extension<AuthSession>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Result<Json<AuthState>, AuthError> {
-    rate_limit::enforce(RatePurpose::Anonymous, "", peer.ip()).await?;
+    // A verified browser returning to its tab isn't an anonymous authentication attempt.
+    if !matches!(&source, Some(Extension(session)) if session.stage == SessionStage::Authenticated) {
+        rate_limit::enforce(RatePurpose::Anonymous, "", peer.ip()).await?;
+    }
     if let Some(Extension(source)) = source {
         let db = db_client().await.map_err(|_| AuthError::Unavailable)?;
         return Ok(Json(views::state(&db, &source, Utc::now()).await?));
@@ -135,7 +138,7 @@ pub async fn mfa_verify(
 ) -> Result<Json<AuthState>, AuthError> {
     let issued = state
         .auth
-        .verify_mfa(&source, &input.code, input.code_type, peer.ip())
+        .verify_mfa(&source, &input.code, input.code_type, input.remember_device, peer.ip())
         .await?;
     Ok(Json(issued_state(&state, &cookies, issued).await?))
 }
