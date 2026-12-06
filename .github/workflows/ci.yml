@@ -38,7 +38,8 @@ jobs:
       - run: cargo clippy --all-targets
 
   web:
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 has Chromium downloads for Ubuntu 24.04, not 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
