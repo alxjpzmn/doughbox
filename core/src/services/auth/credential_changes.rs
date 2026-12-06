@@ -17,7 +17,7 @@ use super::{
     rate_limit::{enforce, RatePurpose},
     require_browser, require_recent,
     session_store::{
-        failed_factor_locked, issue_successor_locked, lock_source, set_pending_locked,
+        failed_factor_locked, issue_successor_locked, lock_source, login_deadlines, set_pending_locked,
         IssuedSession, SessionGrant,
     },
     totp, AuthError, AuthService,
@@ -106,6 +106,7 @@ fn preserved_full_grant(
     Ok(SessionGrant::Authenticated {
         user_id,
         auth_version,
+        expires_at: source.expires_at,
         absolute_expires_at: source.absolute_expires_at,
         reauthenticated_at: source
             .reauthenticated_at
@@ -232,10 +233,10 @@ impl AuthService {
         replace_recovery_codes_locked(&user.id, &tx, &codes).await?;
         auth::invalidate_links(&user.id, &tx, false, now).await?;
         auth::revoke_authority(&user.id, &tx, Some(&locked.id_hash), now).await?;
-        let absolute_expires_at = if locked.stage == SessionStage::Authenticated {
-            locked.absolute_expires_at
+        let (expires_at, absolute_expires_at) = if locked.stage == SessionStage::Authenticated {
+            (locked.expires_at, locked.absolute_expires_at)
         } else {
-            now + Duration::hours(12)
+            login_deadlines(now, false)
         };
         let successor = issue_successor_locked(
             &tx,
@@ -243,6 +244,7 @@ impl AuthService {
             SessionGrant::Authenticated {
                 user_id: user.id,
                 auth_version: version,
+                expires_at,
                 absolute_expires_at,
                 reauthenticated_at: now,
                 pending_totp: None,

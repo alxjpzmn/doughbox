@@ -380,7 +380,7 @@ async fn browser_source(user_id: &UserId, db: &mut Client, now: DateTime<Utc>) -
     let actor = user.current(CredentialKind::BrowserSession).unwrap();
     let tx = db.transaction().await.unwrap();
     let anonymous = session_store::create_anonymous(&tx, now).await.unwrap();
-    let full = session_store::issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(&user, now), now).await.unwrap();
+    let full = session_store::issue_successor_locked(&tx, &anonymous.session, SessionGrant::full(&user, now, false), now).await.unwrap();
     tx.commit().await.unwrap();
     (actor, full.session)
 }

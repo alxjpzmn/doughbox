@@ -366,7 +366,7 @@ impl AuthService {
         auth::invalidate_links(&user.id, &tx, false, now).await?;
         auth::revoke_authority(&user.id, &tx, Some(&locked.id_hash), now).await?;
         let issued =
-            issue_successor_locked(&tx, &locked, SessionGrant::full(&user, now), now).await?;
+            issue_successor_locked(&tx, &locked, SessionGrant::full(&user, now, false), now).await?;
         tx.commit().await?;
         Ok(issued)
     }
