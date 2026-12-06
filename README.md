@@ -563,6 +563,8 @@ Keep `pnpm-lock.yaml`; no `npm install`, lockfile deletion or WASM fallback is n
 
 For dependency refreshes, run `pnpm --recursive update --latest` from the root so both root tooling and web packages are included. Update Rust requirements in `core/Cargo.toml` for new major releases, then run `cargo update` from `core` to refresh transitive dependencies. Keep both lockfiles and verify with `pnpm test`, `pnpm typecheck`, and `pnpm web build:docker`.
 
+The web CI job uses Ubuntu 24.04 because the pinned Playwright 1.58.2 does not support Ubuntu 26.04. To run the same browser tests on Ubuntu 24.04, run `pnpm --filter @doughbox/web exec playwright install --with-deps chromium`, then `pnpm --filter @doughbox/web test`.
+
 The complete isolated database suite runs in CI and is opt-in locally. From `core`, export a dedicated PostgreSQL 17 `TEST_POSTGRES_URL`, then run `cargo test -- --ignored --skip pricing_live_provider_smoke --test-threads=1`. This includes auth, tenant isolation, migration, pricing/streaming, calculation, Telegram, import, income, FX and trading regressions. Tests create/drop unique schemas and never fall back to `POSTGRES_URL` or dotenv databases. Single-threading avoids database-wide advisory-lock fixtures interfering across schemas; the skipped internet/live-provider smoke is optional.
 
 Authentication regressions read persisted creation timestamps directly to verify challenge, full-session, invitation, and recovery-link lifetimes.

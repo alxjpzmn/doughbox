@@ -161,13 +161,13 @@ async fn data(response: Response) -> Value {
 #[ignore = "Requires dedicated TEST_POSTGRES_URL; run the DB suite single-threaded"]
 async fn income_database_router_preserves_owner_scoped_withholding_evidence() {
     let f = Fixture::new().await;
-    // Both owners have identical financial IDs but opposite evidence for the
-    // zero and unknown rows. Legacy rows have no Trading 212 provenance.
-    for (owner, unknown) in [(&f.alice, "unknown"), (&f.bob, "zero")] {
+    // Asset IDs are global; income IDs are owner-scoped. Give the same income
+    // IDs opposite withholding evidence and leave legacy rows without provenance.
+    for (owner, asset_id, unknown) in [(&f.alice, "cash", "unknown"), (&f.bob, "bob-cash", "zero")] {
         let owner = owner.as_str();
         f.db.execute(
             "INSERT INTO asset(user_id,id,name,asset_class,currency,unit_label,current_interest_rate_percent)
-             VALUES ($1,'cash','Cash','CashAccount','EUR','EUR',0)", &[&owner],
+             VALUES ($1,$2,'Cash','CashAccount','EUR','EUR',0)", &[&owner, &asset_id],
         ).await.unwrap();
         f.db.execute(
             "INSERT INTO dividend(user_id,id,date,isin,amount,broker,currency,amount_eur,withholding_tax,withholding_tax_currency)
@@ -176,8 +176,8 @@ async fn income_database_router_preserves_owner_scoped_withholding_evidence() {
         ).await.unwrap();
         f.db.execute(
             "INSERT INTO interest(user_id,id,date,asset_id,amount,broker,principal,currency,amount_eur,withholding_tax,withholding_tax_currency)
-             SELECT $1,id,'2026-01-01','cash',10,id,'Cash','EUR',10,tax,'EUR'
-             FROM (VALUES ('unknown',0),('zero',0),('legacy',2)) AS v(id,tax)", &[&owner],
+             SELECT $1,id,'2026-01-01',$2,10,id,'Cash','EUR',10,tax,'EUR'
+             FROM (VALUES ('unknown',0),('zero',0),('legacy',2)) AS v(id,tax)", &[&owner, &asset_id],
         ).await.unwrap();
         for (kind, key) in [("dividend", "dividend_id"), ("interest", "interest_id")] {
             f.db.execute(&format!(
